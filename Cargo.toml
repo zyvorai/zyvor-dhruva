@@ -1,0 +1,12 @@
+[package]
+name = "zyvor-gitops"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "LicenseRef-Zyvor-Production-2.0"
+authors = ["ZyvorAI Labs Private Limited <info@zyvor.dev>"]
+repository = "https://github.com/zyvorai/zyvor-gitops"
+description = "Deployment engine library: one pinned commit, three-way diff, safe pruning"
+
+[dependencies]
+serde_json = "1"
