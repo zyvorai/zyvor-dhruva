@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 //! The decisions of a GitOps deployment, with no I/O: what to deploy, what
-//! changes, what may be deleted and when it has worked.
+//! changes, what may be deleted and when it has worked. The `kube` feature adds
+//! the adapter to a real cluster.
 
 pub mod cluster;
 pub mod diff;
 pub mod health;
+pub mod job;
+#[cfg(feature = "kube")]
+pub mod kube;
 pub mod object;
 pub mod prune;
 pub mod revision;

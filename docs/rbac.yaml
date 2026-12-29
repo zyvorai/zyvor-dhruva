@@ -1,0 +1,55 @@
+# Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+# SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+#
+# Least privilege for the deploy Job of one application.
+#
+# The Job runs in `gitops`; it may change objects in `my-app` only. Keep one
+# ServiceAccount per target namespace, and list only the kinds that application
+# really has. The engine reads objects by name, so it needs no list or watch.
+# Server-side apply needs `patch`, plus `create` for objects that do not exist.
+#
+# This is still a lot of power: whoever can create workloads in a namespace can
+# run them with any ServiceAccount, Secret or volume of that namespace. Protect
+# the namespace with Pod Security Admission, and never add RBAC objects,
+# `escalate`, `bind`, `impersonate` or a wildcard here.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: deploy-my-app
+  namespace: gitops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: zyvor-gitops-deploy
+  namespace: my-app
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps", "services"]
+    verbs: ["get", "create", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "create", "patch", "delete"]
+  # No delete for VMs: it takes the disks made from their templates with it.
+  # Add it only for an application that is allowed to prune VMs.
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachines"]
+    verbs: ["get", "create", "patch"]
+  # Only if the application keeps Secrets in Git:
+  # - apiGroups: [""]
+  #   resources: ["secrets"]
+  #   verbs: ["get", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: zyvor-gitops-deploy
+  namespace: my-app
+subjects:
+  - kind: ServiceAccount
+    name: deploy-my-app
+    namespace: gitops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: zyvor-gitops-deploy
