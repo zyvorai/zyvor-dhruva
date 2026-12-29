@@ -1,11 +1,12 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! The decisions of a GitOps deployment: what to deploy, what changes, what may
-//! be deleted and when it has worked. Only `source` does I/O.
-//! The decisions of a GitOps deployment, with no I/O: what to deploy, what
-//! changes, what may be deleted and when it has worked. [`engine`] runs one
-//! over a [`Cluster`] you supply.
+//! GitOps delivery: fetch one commit, render it, plan the changes, apply them in
+//! order and report success only once the cluster has processed them.
+//!
+//! `source` fetches, `render` renders, `plan` previews, and [`engine`] runs a
+//! deployment over a [`Cluster`] you supply. `diff`, `prune` and `health` are
+//! pure decisions.
 
 pub mod cluster;
 pub mod diff;
@@ -21,7 +22,6 @@ pub mod source;
 
 pub use cluster::{Cluster, ClusterError};
 pub use diff::{diff, Change, FieldChange, FieldOp, Segment};
-pub use diff::{diff, Change, FieldChange, FieldOp};
 pub use engine::{Engine, Options, Request, SyncError};
 pub use health::{health, Health};
 pub use object::ObjectRef;
