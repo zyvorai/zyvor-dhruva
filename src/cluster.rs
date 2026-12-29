@@ -1,0 +1,40 @@
+// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+
+//! What the engine needs from a cluster. Products and tests implement it.
+
+use std::future::Future;
+
+use serde_json::Value;
+
+use crate::object::ObjectRef;
+
+/// An error as the cluster reported it, kept verbatim for the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClusterError(pub String);
+
+impl std::fmt::Display for ClusterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ClusterError {}
+
+pub trait Cluster: Send + Sync {
+    /// `Ok(None)` when the object does not exist.
+    fn get(
+        &self,
+        object: &ObjectRef,
+    ) -> impl Future<Output = Result<Option<Value>, ClusterError>> + Send;
+
+    /// Server-side apply. With `dry_run` nothing is stored.
+    fn apply(
+        &self,
+        object: &Value,
+        dry_run: bool,
+    ) -> impl Future<Output = Result<Value, ClusterError>> + Send;
+
+    /// Deleting a missing object succeeds.
+    fn delete(&self, object: &ObjectRef) -> impl Future<Output = Result<(), ClusterError>> + Send;
+}
