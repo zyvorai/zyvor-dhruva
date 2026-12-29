@@ -10,6 +10,7 @@ pub mod health;
 pub mod object;
 pub mod plan;
 pub mod prune;
+pub mod render;
 pub mod revision;
 #[cfg(unix)]
 pub mod source;
@@ -20,6 +21,7 @@ pub use health::{health, Health};
 pub use object::ObjectRef;
 pub use plan::{DigestKey, Manifests, Plan, PlanError, PlanOptions};
 pub use prune::{prune_decision, restart_required, PruneDecision};
+pub use render::{render, Limits, Mode, Policy, RenderError};
 pub use revision::Revision;
 
 /// Compiles the example in the README.
