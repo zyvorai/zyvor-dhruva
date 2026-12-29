@@ -2,7 +2,8 @@
 
 ## Goal
 
-One library that deploys a Git commit to a cluster, used by Zorvia and Zyrion.
+A standalone GitOps tool that competes with Argo CD, for any Kubernetes cluster.
+The core is a library, so products such as Zorvia and Zyrion can embed it.
 
 ## Flow
 
@@ -41,3 +42,15 @@ Revision parsing, three-way diff, prune decisions and health rules. No I/O.
 
 Deleting a VirtualMachine also deletes disks made from its templates, so prune
 keeps VMs, volumes, namespaces and CRDs unless the object says `allow`.
+
+## What competing with Argo CD takes
+
+None of these exist yet.
+
+| Stage | Needed |
+|---|---|
+| 1. Usable | A command line tool (diff, sync, status, history, rollback) and an install manifest |
+| 2. Continuous | Watching Git, webhooks, opt-in auto-sync and self-heal that only start Jobs |
+| 3. Teams | Projects with allowed repositories, clusters, namespaces and kinds; sign-in; audit |
+| 4. Scale | Many clusters, generating applications from a template, metrics and notifications |
+| 5. Parity | A web UI, Helm, sync hooks, health rules for custom resources, moving over from Argo CD |
