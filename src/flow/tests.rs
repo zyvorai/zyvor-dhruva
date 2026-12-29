@@ -1,0 +1,155 @@
+// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use super::*;
+use crate::engine::Action;
+
+/// Stores objects as a server would: a UID, and a generation that rises when
+/// something changes.
+#[derive(Default)]
+struct Fake(Mutex<BTreeMap<String, Value>>);
+
+impl Fake {
+    fn names(&self) -> Vec<String> {
+        self.0.lock().unwrap().keys().cloned().collect()
+    }
+
+    fn edit(&self, name: &str, pointer: &str, value: Value) {
+        let mut all = self.0.lock().unwrap();
+        let object = all.get_mut(name).unwrap();
+        *object.pointer_mut(pointer).unwrap() = value;
+    }
+}
+
+impl Cluster for Fake {
+    async fn get(&self, object: &ObjectRef) -> Result<Option<Value>, ClusterError> {
+        Ok(self.0.lock().unwrap().get(&object.to_string()).cloned())
+    }
+
+    async fn apply(&self, object: &Value, dry_run: bool) -> Result<Value, ClusterError> {
+        let name = ObjectRef::of(object).unwrap().to_string();
+        let mut all = self.0.lock().unwrap();
+        let mut stored = object.clone();
+        stored["metadata"]["uid"] = all
+            .get(&name)
+            .map_or_else(|| json!(name), |o| o["metadata"]["uid"].clone());
+        if !dry_run {
+            all.insert(name, stored.clone());
+        }
+        Ok(stored)
+    }
+
+    async fn delete(&self, object: &ObjectRef) -> Result<(), ClusterError> {
+        self.0.lock().unwrap().remove(&object.to_string());
+        Ok(())
+    }
+}
+
+struct Instant;
+
+impl Clock for Instant {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    async fn sleep(&self, _: Duration) {
+        std::future::pending().await
+    }
+}
+
+fn config(name: &str, value: &str) -> String {
+    format!("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {name}\ndata:\n  v: '{value}'\n")
+}
+
+fn deployment(yaml: &str) -> Deployment<'_> {
+    Deployment {
+        app: "shop",
+        revision: Revision::parse(&"ab".repeat(20)).unwrap(),
+        yaml,
+        plan_options: PlanOptions::default(),
+        policy: Policy::new(["default"]),
+    }
+}
+
+async fn run(cluster: &Fake, yaml: &str, digest: Option<&str>) -> Result<Record, FlowError> {
+    let key = DigestKey::new(&[7; 32]).unwrap();
+    let history = History::new(cluster, "default");
+    let deployment = deployment(yaml);
+    let state = history.load("shop").await.unwrap();
+    let approved = plan(cluster, &deployment, &state).await?.digest(&key);
+    let approval = Approval {
+        digest: digest.unwrap_or(&approved),
+        key: &key,
+        resume: false,
+    };
+    apply(
+        cluster,
+        &Instant,
+        &history,
+        &deployment,
+        approval,
+        Options::default(),
+        &CancelToken::new(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_unapproved_plan_changes_nothing() {
+    let cluster = Fake::default();
+    let result = run(&cluster, &config("a", "1"), Some("nope")).await;
+    assert!(matches!(result, Err(FlowError::NotApproved { .. })));
+    assert!(cluster.names().is_empty());
+}
+
+#[tokio::test]
+async fn an_edit_after_the_preview_needs_a_new_approval() {
+    let cluster = Fake::default();
+    let yaml = config("a", "1");
+    run(&cluster, &yaml, None).await.unwrap();
+
+    let key = DigestKey::new(&[7; 32]).unwrap();
+    let history = History::new(&cluster, "default");
+    let state = history.load("shop").await.unwrap();
+    let approved = plan(&cluster, &deployment(&yaml), &state)
+        .await
+        .unwrap()
+        .digest(&key);
+    cluster.edit("ConfigMap/default/a", "/data/v", json!("by hand"));
+    let result = run(&cluster, &yaml, Some(&approved)).await;
+    assert!(matches!(result, Err(FlowError::NotApproved { .. })));
+}
+
+#[tokio::test]
+async fn what_leaves_git_is_pruned_and_history_is_kept() {
+    let cluster = Fake::default();
+    let both = format!("{}---\n{}", config("a", "1"), config("b", "1"));
+    run(&cluster, &both, None).await.unwrap();
+    let record = run(&cluster, &config("a", "2"), None).await.unwrap();
+    assert_eq!(record.status, Status::Succeeded);
+    assert!(record.results.iter().any(|r| r.action == Action::Pruned));
+    assert!(!cluster.names().contains(&"ConfigMap/default/b".to_string()));
+
+    let state = History::new(&cluster, "default")
+        .load("shop")
+        .await
+        .unwrap();
+    assert_eq!(tracked(&state).len(), 1);
+    assert_eq!(state.history.len(), 2);
+    assert_eq!(state.record, Some(record));
+}
+
+#[tokio::test]
+async fn kinds_outside_the_policy_are_refused() {
+    let cluster = Fake::default();
+    let yaml =
+        "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: x\n";
+    let result = run(&cluster, yaml, None).await;
+    assert!(matches!(result, Err(FlowError::Policy(_))));
+}

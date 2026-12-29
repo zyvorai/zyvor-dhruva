@@ -1,0 +1,377 @@
+// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+
+//! Deploy a Git commit: `plan`, review, then `apply --approve <digest>`.
+
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use clap::{Args, Parser, Subcommand};
+use serde_json::Value;
+use zyvor_gitops::engine::{CancelToken, Clock, Options, Status};
+use zyvor_gitops::flow::{self, Approval, Deployment, History};
+use zyvor_gitops::kube::KubeCluster;
+use zyvor_gitops::plan::{DigestKey, PlanOptions};
+use zyvor_gitops::render::{self, Limits, Mode, Policy};
+use zyvor_gitops::source;
+use zyvor_gitops::Revision;
+
+type Failure = Box<dyn std::error::Error>;
+
+#[derive(Parser)]
+#[command(version, about = "GitOps: preview one commit, approve it, apply it")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show what applying a commit would do, and its digest.
+    Plan {
+        #[command(flatten)]
+        target: Target,
+        /// Print the whole preview as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply the plan with this digest, and nothing else.
+    Apply {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long)]
+        approve: String,
+        /// Seconds allowed for each wave to become healthy.
+        #[arg(long, default_value_t = 300)]
+        timeout: u64,
+        /// Keep objects that left Git.
+        #[arg(long)]
+        no_prune: bool,
+        /// Take over existing objects that no application owns.
+        #[arg(long)]
+        adopt: bool,
+        /// Take back fields that another tool or person has since set. The
+        /// plan lists them as changes.
+        #[arg(long)]
+        force_conflicts: bool,
+        /// Continue although an earlier run is still marked as running.
+        #[arg(long)]
+        resume: bool,
+    },
+    /// List the deployments of an application.
+    History {
+        #[arg(long)]
+        app: String,
+        #[arg(long, default_value = "default")]
+        state_namespace: String,
+    },
+}
+
+#[derive(Args)]
+struct Target {
+    #[arg(long)]
+    app: String,
+    /// https or ssh URL of the repository.
+    #[arg(long)]
+    repo: String,
+    /// Branch or tag. Ignored when `--commit` is given.
+    #[arg(long = "ref", default_value = "main")]
+    reference: String,
+    /// The full commit ID, to apply exactly what was planned.
+    #[arg(long)]
+    commit: Option<String>,
+    /// Directory in the repository.
+    #[arg(long, default_value = ".")]
+    path: String,
+    /// Absolute path of a kustomize binary. Without it, plain YAML.
+    #[arg(long)]
+    kustomize: Option<PathBuf>,
+    /// Namespace for objects that name none. The only one allowed unless
+    /// `--allow-namespace` adds others.
+    #[arg(long, default_value = "default")]
+    namespace: String,
+    #[arg(long)]
+    allow_namespace: Vec<String>,
+    /// Permit a further namespaced kind, as `group/Kind`.
+    #[arg(long)]
+    allow_kind: Vec<String>,
+    /// Permit a cluster-scoped kind, as `group/Kind` (`/Namespace` for core).
+    #[arg(long)]
+    allow_cluster_kind: Vec<String>,
+    /// Where the history Secret is kept.
+    #[arg(long, default_value = "default")]
+    state_namespace: String,
+    /// File holding the digest key; created on first use.
+    #[arg(long, env = "ZYVOR_GITOPS_KEY_FILE")]
+    key_file: Option<PathBuf>,
+    /// Allow `file://` repositories, for trying things out.
+    #[arg(long, hide = true)]
+    allow_file: bool,
+}
+
+struct Tokio(Instant);
+
+impl Clock for Tokio {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        tokio::time::sleep(duration).await
+    }
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run(Cli::parse().command).await {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn cluster() -> Result<KubeCluster, Failure> {
+    Ok(KubeCluster::new(kube::Client::try_default().await?))
+}
+
+/// The key that makes digests unguessable. The same one must be used to plan
+/// and to apply.
+fn key(path: Option<PathBuf>) -> Result<DigestKey, Failure> {
+    let path = match path {
+        Some(path) => path,
+        None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?)
+            .join(".config/zyvor-gitops/key"),
+    };
+    if !path.exists() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut bytes = [0u8; 32];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?
+            .write_all(&bytes)?;
+    }
+    DigestKey::new(&std::fs::read(&path)?)
+        .ok_or_else(|| "the key file needs at least 32 bytes".into())
+}
+
+/// Fetches the commit and renders it.
+fn rendered(target: &Target) -> Result<(Revision, String), Failure> {
+    let options = source::Options {
+        allow_file: target.allow_file,
+        ..source::Options::default()
+    };
+    let revision = match &target.commit {
+        Some(commit) => Revision::parse(commit).ok_or("--commit needs the full commit ID")?,
+        None => source::resolve(&target.repo, &target.reference, &options)?,
+    };
+    let scratch = tempfile::tempdir()?;
+    let checkout = source::fetch(
+        &target.repo,
+        &revision,
+        &scratch.path().join("checkout"),
+        &options,
+    )?;
+    let mode = match &target.kustomize {
+        Some(binary) => Mode::Kustomize {
+            binary: binary.clone(),
+        },
+        None => Mode::Plain,
+    };
+    let yaml = render::render(checkout.root(), &target.path, &mode, &Limits::default())?;
+    Ok((revision, yaml))
+}
+
+fn deployment<'a>(
+    target: &'a Target,
+    revision: Revision,
+    yaml: &'a str,
+) -> Result<Deployment<'a>, Failure> {
+    let mut namespaces = vec![target.namespace.clone()];
+    namespaces.extend(target.allow_namespace.clone());
+    let mut policy = Policy::new(namespaces);
+    let kind = |text: &str| -> Result<(String, String), Failure> {
+        let (group, kind) = text
+            .rsplit_once('/')
+            .ok_or("kinds are written group/Kind")?;
+        Ok((group.to_string(), kind.to_string()))
+    };
+    for text in &target.allow_kind {
+        let (group, name) = kind(text)?;
+        policy = policy.allow_kind(&group, &name);
+    }
+    for text in &target.allow_cluster_kind {
+        let (group, name) = kind(text)?;
+        policy = policy.allow_cluster_kind(&group, &name);
+    }
+    Ok(Deployment {
+        app: &target.app,
+        revision,
+        yaml,
+        plan_options: PlanOptions {
+            default_namespace: target.namespace.clone(),
+            ..PlanOptions::default()
+        },
+        policy,
+    })
+}
+
+async fn run(command: Command) -> Result<bool, Failure> {
+    match command {
+        Command::Plan { target, json } => {
+            let key = key(target.key_file.clone())?;
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let plan = flow::plan(&cluster, &deployment, &state).await?;
+            let preview = plan.preview(&key);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&preview)?);
+            } else {
+                summary(&preview);
+                println!(
+                    "\nTo apply exactly this:\n  zyvor-gitops apply <same options> \
+                     --commit {} --approve {}",
+                    plan.revision().as_str(),
+                    plan.digest(&key)
+                );
+            }
+            Ok(true)
+        }
+        Command::Apply {
+            target,
+            approve,
+            timeout,
+            no_prune,
+            adopt,
+            force_conflicts,
+            resume,
+        } => {
+            let key = key(target.key_file.clone())?;
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let mut cluster = cluster().await?;
+            if force_conflicts {
+                cluster = cluster.force_conflicts();
+            }
+            let history = History::new(&cluster, &target.state_namespace);
+            let cancel = CancelToken::new();
+            let on_interrupt = cancel.clone();
+            tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    on_interrupt.cancel();
+                }
+            });
+            let options = Options {
+                timeout: Duration::from_secs(timeout),
+                prune: !no_prune,
+                adopt_unowned: adopt,
+                ..Options::default()
+            };
+            let approval = Approval {
+                digest: &approve,
+                key: &key,
+                resume,
+            };
+            let record = flow::apply(
+                &cluster,
+                &Tokio(Instant::now()),
+                &history,
+                &deployment,
+                approval,
+                options,
+                &cancel,
+            )
+            .await?;
+            for result in &record.results {
+                println!("{:?}\t{}", result.action, result.object);
+                if let Some(message) = &result.message {
+                    println!("\t{message}");
+                }
+            }
+            println!("{:?}", record.status);
+            if let Some(error) = &record.error {
+                println!("{error}");
+                if !force_conflicts && error.contains("conflict with") {
+                    println!("To overwrite what was changed outside Git, add --force-conflicts.");
+                }
+            }
+            Ok(record.status == Status::Succeeded)
+        }
+        Command::History {
+            app,
+            state_namespace,
+        } => {
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, state_namespace).load(&app).await?;
+            for entry in &state.history {
+                let error = entry.error.as_deref().unwrap_or("");
+                println!("{}  {}  {error}", entry.commit, entry.status);
+            }
+            Ok(true)
+        }
+    }
+}
+
+fn summary(preview: &Value) {
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    println!("commit {}", text(&preview["revision"]));
+    if preview["removesEverything"] == true {
+        println!("WARNING: this commit removes every object");
+    }
+    for item in preview["apply"].as_array().into_iter().flatten() {
+        if item["action"] == "unchanged" {
+            continue;
+        }
+        let mut notes = String::new();
+        for (field, note) in [
+            ("drift", "changed outside Git"),
+            ("restartNeeded", "needs a restart"),
+            ("unmanaged", "exists, not yet managed"),
+        ] {
+            if item[field] == true {
+                notes.push_str(&format!("  [{note}]"));
+            }
+        }
+        println!(
+            "{:<10}{}{notes}",
+            text(&item["action"]),
+            text(&item["object"])
+        );
+        for change in item["changes"].as_array().into_iter().flatten() {
+            println!(
+                "          {} {} {}",
+                text(&change["op"]),
+                text(&change["path"]),
+                change
+                    .get("value")
+                    .map(Value::to_string)
+                    .unwrap_or_default()
+            );
+        }
+    }
+    for item in preview["delete"].as_array().into_iter().flatten() {
+        println!("delete    {}", text(&item["object"]));
+    }
+    for item in preview["keep"].as_array().into_iter().flatten() {
+        println!(
+            "keep      {}  ({})",
+            text(&item["object"]),
+            text(&item["reason"])
+        );
+    }
+    println!("{}", preview["summary"]);
+}

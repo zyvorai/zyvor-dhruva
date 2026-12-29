@@ -125,6 +125,9 @@ pub struct Apply {
     pub restart_needed: bool,
     /// It exists but no earlier deployment recorded it.
     pub unmanaged: bool,
+    /// UID and generation of the live object. An approval covers them, so an
+    /// object replaced or edited since the preview needs a new one.
+    pub live_version: (Option<String>, Option<u64>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +228,13 @@ impl Plan {
             let id = Identity::from(&target);
             let before = recorded.get(&id).map(|o| comparable(o));
             let now = live.get(&id).map(|(_, o)| comparable(o));
+            let live_version = now.as_ref().map_or((None, None), |o| {
+                let uid = o.pointer("/metadata/uid").and_then(Value::as_str);
+                (
+                    uid.map(str::to_string),
+                    o.pointer("/metadata/generation").and_then(Value::as_u64),
+                )
+            });
             let change = diff(before.as_ref(), &comparable(object), now.as_ref());
             let (drifted, restart_needed) = match &change {
                 Change::Create => (before.is_some(), false),
@@ -242,6 +252,7 @@ impl Plan {
                 change,
                 drifted,
                 restart_needed,
+                live_version,
             });
             wanted.insert(id);
         }
@@ -368,6 +379,7 @@ impl Plan {
                     a.object,
                     changes,
                     [a.drifted, a.restart_needed, a.unmanaged],
+                    a.live_version,
                 ])
             })
             .collect();

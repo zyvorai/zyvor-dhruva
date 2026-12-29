@@ -4,10 +4,32 @@ GitOps delivery for any Kubernetes cluster, built to be an alternative to
 Argo CD. [Zorvia](https://github.com/zyvorai/zyvor-zorvia) and Zyrion will be two
 of its users.
 
-**Status: early, a library only.** The parts below work and are tested, but there
-is no command line tool or server yet, and they are not yet connected into one
-flow. In particular, **the apply engine does not yet check the digest you
-approved in a preview**. Do not use it on a cluster you care about.
+**Status: early.** There is a library and a command line tool, tried end to end
+on a throwaway k3s cluster. There is no server, controller or UI yet, and it has
+never run a production workload.
+
+## Try it
+
+```sh
+cargo install --path . --features cli
+
+zyvor-gitops plan  --app shop --repo https://github.com/you/repo --ref main --path deploy
+zyvor-gitops apply --app shop --repo https://github.com/you/repo --path deploy \
+  --commit <commit from the plan> --approve <digest from the plan>
+zyvor-gitops history --app shop
+```
+
+`plan` changes nothing. `apply` plans again and refuses unless the result has the
+digest you approved. It uses your current kubeconfig context, keeps its history
+in a Secret (`--state-namespace`), and keeps the digest key in
+`~/.config/zyvor-gitops/key` (`--key-file`), so plan and apply need the same key.
+
+- By default only common workload kinds in `--namespace` are allowed; add others
+  with `--allow-kind group/Kind` and `--allow-cluster-kind`.
+- A field changed with `kubectl` shows in the plan as drift. Overwriting it needs
+  `--force-conflicts`.
+- `--kustomize /path/to/kustomize` renders with Kustomize.
+- Nothing stops two machines applying the same application at the same moment.
 
 ## Where it differs from a controller-based tool
 
@@ -27,6 +49,7 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `render` | Plain YAML or Kustomize, with remote bases, Helm and plugins refused; a policy for allowed kinds and namespaces |
 | `plan` | Plans a whole set in waves, with a preview that leaves out Secret values and cloud-init data, and a digest |
 | `diff`, `prune` | Three-way diff with drift; keeps anything that holds data unless it says otherwise |
+| `flow` | Joins the parts and applies only the approved plan |
 | `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
 | `health` | Success only once the cluster has processed the change |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |

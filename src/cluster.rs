@@ -38,3 +38,17 @@ pub trait Cluster: Send + Sync {
     /// Deleting a missing object succeeds.
     fn delete(&self, object: &ObjectRef) -> impl Future<Output = Result<(), ClusterError>> + Send;
 }
+
+impl<C: Cluster> Cluster for &C {
+    async fn get(&self, object: &ObjectRef) -> Result<Option<Value>, ClusterError> {
+        (**self).get(object).await
+    }
+
+    async fn apply(&self, object: &Value, dry_run: bool) -> Result<Value, ClusterError> {
+        (**self).apply(object, dry_run).await
+    }
+
+    async fn delete(&self, object: &ObjectRef) -> Result<(), ClusterError> {
+        (**self).delete(object).await
+    }
+}
