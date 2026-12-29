@@ -10,7 +10,7 @@ use crate::object::ObjectRef;
 
 /// A whole number, default 0. Lower waves are applied first. Namespaces and
 /// definitions still come before everything else, whatever its wave.
-pub const WAVE_ANNOTATION: &str = "gitops.zyvor.dev/wave";
+pub const WAVE_ANNOTATION: &str = "dhruva.zyvor.dev/wave";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Stage {

@@ -1,4 +1,9 @@
-# zyvor-gitops
+# Dhruva
+
+![Dhruva: GitOps that applies only what you approved](docs/social.png)
+
+*Dhruva* (ध्रुव) is the pole star: the sky turns around it and it stays put, as
+a deployment stays on the one commit you approved.
 
 GitOps delivery for any Kubernetes cluster, built to be an alternative to
 Argo CD. [Zorvia](https://github.com/zyvorai/zyvor-zorvia) and Zyrion will be two
@@ -13,16 +18,16 @@ never run a production workload.
 ```sh
 cargo install --path . --features cli
 
-zyvor-gitops plan  --app shop --repo https://github.com/you/repo --ref main --path deploy
-zyvor-gitops apply --app shop --repo https://github.com/you/repo --path deploy \
+zyvor-dhruva plan  --app shop --repo https://github.com/you/repo --ref main --path deploy
+zyvor-dhruva apply --app shop --repo https://github.com/you/repo --path deploy \
   --commit <commit from the plan> --approve <digest from the plan>
-zyvor-gitops history --app shop
+zyvor-dhruva history --app shop
 ```
 
 `plan` changes nothing. `apply` plans again and refuses unless the result has the
 digest you approved. It uses your current kubeconfig context, keeps its history
 in a Secret (`--state-namespace`), and keeps the digest key in
-`~/.config/zyvor-gitops/key` (`--key-file`), so plan and apply need the same key.
+`~/.config/zyvor-dhruva/key` (`--key-file`), so plan and apply need the same key.
 
 - By default only common workload kinds in `--namespace` are allowed; add others
   with `--allow-kind group/Kind` and `--allow-cluster-kind`.
@@ -57,7 +62,7 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 
 ```rust
 use serde_json::json;
-use zyvor_gitops::{diff, Change};
+use zyvor_dhruva::{diff, Change};
 
 let last = json!({"spec": {"replicas": 2}});
 let new = json!({"spec": {"replicas": 3}});

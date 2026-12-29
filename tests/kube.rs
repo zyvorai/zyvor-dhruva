@@ -10,8 +10,8 @@ use http::{Request, Response};
 use http_body_util::BodyExt;
 use kube::client::Body;
 use serde_json::{json, Value};
-use zyvor_gitops::kube::KubeCluster;
-use zyvor_gitops::{Cluster, ObjectRef};
+use zyvor_dhruva::kube::KubeCluster;
+use zyvor_dhruva::{Cluster, ObjectRef};
 
 #[derive(Debug)]
 struct Seen {
@@ -129,7 +129,7 @@ async fn apply_is_server_side_without_force() {
         assert_eq!(seen.content_type, "application/apply-patch+yaml");
         assert!(seen.uri.starts_with("/api/v1/namespaces/ns/configmaps/a?"));
         assert!(
-            seen.uri.contains("fieldManager=zyvor-gitops"),
+            seen.uri.contains("fieldManager=zyvor-dhruva"),
             "{}",
             seen.uri
         );

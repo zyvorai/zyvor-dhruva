@@ -1,17 +1,17 @@
 [package]
-name = "zyvor-gitops"
+name = "zyvor-dhruva"
 version = "0.1.0"
 edition = "2021"
 publish = false
 license = "LicenseRef-Zyvor-Production-2.0"
 authors = ["ZyvorAI Labs Private Limited <info@zyvor.dev>"]
-repository = "https://github.com/zyvorai/zyvor-gitops"
+repository = "https://github.com/zyvorai/zyvor-dhruva"
 description = "Deployment engine library: one pinned commit, three-way diff, safe pruning"
 
 [features]
 # `Cluster` on a real API server. The final program picks the k8s-openapi version.
 kube = ["dep:kube"]
-# The `zyvor-gitops` command.
+# The `zyvor-dhruva` command.
 cli = ["kube", "dep:clap", "dep:k8s-openapi", "dep:tokio", "kube/config"]
 
 [dependencies]
@@ -38,5 +38,5 @@ tokio = { version = "1", features = ["macros", "rt", "test-util", "time"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 
 [[bin]]
-name = "zyvor-gitops"
+name = "zyvor-dhruva"
 required-features = ["cli"]

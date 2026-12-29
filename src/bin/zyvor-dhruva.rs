@@ -10,13 +10,13 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
-use zyvor_gitops::engine::{CancelToken, Clock, Options, Status};
-use zyvor_gitops::flow::{self, Approval, Deployment, History};
-use zyvor_gitops::kube::KubeCluster;
-use zyvor_gitops::plan::{DigestKey, PlanOptions};
-use zyvor_gitops::render::{self, Limits, Mode, Policy};
-use zyvor_gitops::source;
-use zyvor_gitops::Revision;
+use zyvor_dhruva::engine::{CancelToken, Clock, Options, Status};
+use zyvor_dhruva::flow::{self, Approval, Deployment, History};
+use zyvor_dhruva::kube::KubeCluster;
+use zyvor_dhruva::plan::{DigestKey, PlanOptions};
+use zyvor_dhruva::render::{self, Limits, Mode, Policy};
+use zyvor_dhruva::source;
+use zyvor_dhruva::Revision;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -104,7 +104,7 @@ struct Target {
     #[arg(long, default_value = "default")]
     state_namespace: String,
     /// File holding the digest key; created on first use.
-    #[arg(long, env = "ZYVOR_GITOPS_KEY_FILE")]
+    #[arg(long, env = "ZYVOR_DHRUVA_KEY_FILE")]
     key_file: Option<PathBuf>,
     /// Allow `file://` repositories, for trying things out.
     #[arg(long, hide = true)]
@@ -145,7 +145,7 @@ fn key(path: Option<PathBuf>) -> Result<DigestKey, Failure> {
     let path = match path {
         Some(path) => path,
         None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?)
-            .join(".config/zyvor-gitops/key"),
+            .join(".config/zyvor-dhruva/key"),
     };
     if !path.exists() {
         use std::os::unix::fs::OpenOptionsExt;
@@ -243,7 +243,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
             } else {
                 summary(&preview);
                 println!(
-                    "\nTo apply exactly this:\n  zyvor-gitops apply <same options> \
+                    "\nTo apply exactly this:\n  zyvor-dhruva apply <same options> \
                      --commit {} --approve {}",
                     plan.revision().as_str(),
                     plan.digest(&key)

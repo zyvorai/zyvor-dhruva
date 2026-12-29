@@ -394,7 +394,7 @@ impl Plan {
             .map(|k| json!([identity(&k.target), reason(k.reason)]))
             .collect();
         key.sign(&json!([
-            "zyvor-gitops plan 1",
+            "zyvor-dhruva plan 1",
             self.revision.as_str(),
             applies,
             deletes,

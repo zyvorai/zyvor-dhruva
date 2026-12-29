@@ -118,7 +118,7 @@ fn waves_apply_forwards_and_prune_backwards() {
         + &object("Secret", "s")
         + &object("Namespace", "n")
         + "---\napiVersion: v1\nkind: Pod\nmetadata:\n  name: early\n  \
-           annotations: {gitops.zyvor.dev/wave: '-1'}\n";
+           annotations: {dhruva.zyvor.dev/wave: '-1'}\n";
     let first = plan(&yaml, &[], &[]);
     let order = [
         "Namespace/n",
@@ -146,7 +146,7 @@ fn waves_apply_forwards_and_prune_backwards() {
     assert!(gone.removes_everything());
 
     let bad =
-        "apiVersion: v1\nkind: Pod\nmetadata: {name: p, annotations: {gitops.zyvor.dev/wave: x}}";
+        "apiVersion: v1\nkind: Pod\nmetadata: {name: p, annotations: {dhruva.zyvor.dev/wave: x}}";
     assert!(matches!(
         Plan::new(commit(), &parse(bad), &[], &[]),
         Err(PlanError::BadWave(_))
@@ -156,7 +156,7 @@ fn waves_apply_forwards_and_prune_backwards() {
 #[test]
 fn data_and_what_holds_it_are_kept() {
     let yaml = "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: n\n  \
-                annotations: {gitops.zyvor.dev/prune: allow}\n\
+                annotations: {dhruva.zyvor.dev/prune: allow}\n\
                 ---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: d, namespace: n}\n\
                 ---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: c, namespace: n}\n\
                 ---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: already-gone, namespace: n}\n";

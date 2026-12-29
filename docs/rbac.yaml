@@ -21,7 +21,7 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: zyvor-gitops-deploy
+  name: zyvor-dhruva-deploy
   namespace: my-app
 rules:
   - apiGroups: [""]
@@ -43,7 +43,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: zyvor-gitops-deploy
+  name: zyvor-dhruva-deploy
   namespace: my-app
 subjects:
   - kind: ServiceAccount
@@ -52,4 +52,4 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: zyvor-gitops-deploy
+  name: zyvor-dhruva-deploy

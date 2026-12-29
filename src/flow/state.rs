@@ -54,7 +54,7 @@ impl<'a, C: Cluster> History<'a, C> {
             kind: "Secret".into(),
             namespace: self.namespace.clone(),
             name: format!(
-                "zyvor-gitops.{}",
+                "zyvor-dhruva.{}",
                 app.to_ascii_lowercase().replace('_', "-")
             ),
         }

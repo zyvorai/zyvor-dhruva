@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::revision::Revision;
 
 /// Prefix of every Job name.
-const PREFIX: &str = "gitops-";
+const PREFIX: &str = "dhruva-";
 
 /// Pod names and labels limit a Job name to this.
 const MAX_NAME: usize = 63;
@@ -68,8 +68,8 @@ pub fn job_manifest(job: &DeployJob) -> Result<Value, JobError> {
     }
 
     let labels = json!({
-        "app.kubernetes.io/managed-by": "zyvor-gitops",
-        "gitops.zyvor.dev/deployment": id,
+        "app.kubernetes.io/managed-by": "zyvor-dhruva",
+        "dhruva.zyvor.dev/deployment": id,
     });
     let revision = job.revision.as_str();
     Ok(json!({
@@ -79,7 +79,7 @@ pub fn job_manifest(job: &DeployJob) -> Result<Value, JobError> {
             "name": format!("{PREFIX}{id}"),
             "namespace": job.namespace,
             "labels": labels,
-            "annotations": {"gitops.zyvor.dev/revision": revision},
+            "annotations": {"dhruva.zyvor.dev/revision": revision},
         },
         "spec": {
             "backoffLimit": 0,
@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn one_hardened_attempt() {
         let job: Job = serde_json::from_value(build("app-42", 600).unwrap()).unwrap();
-        assert_eq!(job.metadata.name.as_deref(), Some("gitops-app-42"));
+        assert_eq!(job.metadata.name.as_deref(), Some("dhruva-app-42"));
         let spec = job.spec.unwrap();
         assert_eq!(spec.backoff_limit, Some(0));
         assert_eq!(spec.active_deadline_seconds, Some(600));

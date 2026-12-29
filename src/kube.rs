@@ -22,7 +22,7 @@ use crate::cluster::{Cluster, ClusterError};
 use crate::object::ObjectRef;
 
 /// The server-side apply field manager of this engine.
-pub const FIELD_MANAGER: &str = "zyvor-gitops";
+pub const FIELD_MANAGER: &str = "zyvor-dhruva";
 
 const REDACTED: &str = "[redacted]";
 

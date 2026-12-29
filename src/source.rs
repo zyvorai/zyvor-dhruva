@@ -815,7 +815,7 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let name = format!(
-            "zyvor-gitops-{}-{nanos}-{}",
+            "zyvor-dhruva-{}-{nanos}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );

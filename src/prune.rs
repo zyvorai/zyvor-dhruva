@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::diff::{FieldChange, FieldOp, Segment};
 
 /// Set to `allow` or `never` on an object to override the default for its kind.
-pub const PRUNE_ANNOTATION: &str = "gitops.zyvor.dev/prune";
+pub const PRUNE_ANNOTATION: &str = "dhruva.zyvor.dev/prune";
 
 /// Deleting one of these can destroy data. A VirtualMachine takes the disks
 /// made from its `dataVolumeTemplates` with it, and a pool takes its VMs.

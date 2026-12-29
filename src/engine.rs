@@ -30,7 +30,7 @@ use redact::Redactor;
 use run::Run;
 
 /// The label and annotation that name the application owning an object.
-pub const APP_KEY: &str = "gitops.zyvor.dev/app";
+pub const APP_KEY: &str = "dhruva.zyvor.dev/app";
 
 #[derive(Debug, Clone)]
 pub struct Options {
