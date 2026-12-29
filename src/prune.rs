@@ -5,16 +5,20 @@
 
 use serde_json::Value;
 
-use crate::diff::FieldChange;
+use crate::diff::{FieldChange, FieldOp, Segment};
 
 /// Set to `allow` or `never` on an object to override the default for its kind.
 pub const PRUNE_ANNOTATION: &str = "gitops.zyvor.dev/prune";
 
 /// Deleting one of these can destroy data. A VirtualMachine takes the disks
-/// made from its `dataVolumeTemplates` with it.
+/// made from its `dataVolumeTemplates` with it, and a pool takes its VMs.
 const HOLDS_DATA: &[&str] = &[
     "VirtualMachine",
+    "VirtualMachinePool",
     "DataVolume",
+    "PersistentVolume",
+    "VolumeSnapshot",
+    "VolumeSnapshotContent",
     "PersistentVolumeClaim",
     "Namespace",
     "CustomResourceDefinition",
@@ -32,27 +36,53 @@ pub fn prune_decision(live: &Value) -> PruneDecision {
         .get("metadata")
         .and_then(|m| m.get("annotations"))
         .and_then(|a| a.get(PRUNE_ANNOTATION))
-        .and_then(Value::as_str);
+        // A value that is not a string is still a wish we do not understand.
+        .map(|v| v.as_str().unwrap_or_default());
     let kind = live.get("kind").and_then(Value::as_str);
     match (annotation, kind) {
         (Some("allow"), _) => PruneDecision::Delete,
         (Some(_), _) | (None, None) => PruneDecision::Keep,
         (None, Some(kind)) if HOLDS_DATA.contains(&kind) => PruneDecision::Keep,
+        (None, Some("StatefulSet")) if deletes_claims(live) => PruneDecision::Keep,
         _ => PruneDecision::Delete,
     }
 }
 
+fn deletes_claims(live: &Value) -> bool {
+    live.pointer("/spec/persistentVolumeClaimRetentionPolicy/whenDeleted")
+        .and_then(Value::as_str)
+        == Some("Delete")
+}
+
 /// A running VM only picks up template changes after a restart.
 pub fn restart_required(kind: &str, changes: &[FieldChange]) -> bool {
-    kind == "VirtualMachine"
-        && changes
+    kind == "VirtualMachine" && changes.iter().any(touches_template)
+}
+
+/// The change is inside `spec.template.spec`, or replaces something holding it.
+fn touches_template(change: &FieldChange) -> bool {
+    const TEMPLATE: [&str; 3] = ["spec", "template", "spec"];
+    let shared = change.segments.iter().zip(TEMPLATE);
+    if !shared
+        .clone()
+        .all(|(s, want)| matches!(s, Segment::Key(k) if k == want))
+    {
+        return false;
+    }
+    match &change.op {
+        FieldOp::Set(value) => TEMPLATE
             .iter()
-            .any(|c| c.path.starts_with("spec.template.spec"))
+            .skip(shared.count())
+            .try_fold(value, |v, key| v.get(key))
+            .is_some(),
+        FieldOp::Remove => true,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diff::{diff, Change};
     use serde_json::json;
 
     #[test]
@@ -71,5 +101,30 @@ mod tests {
             PruneDecision::Delete
         );
         assert_eq!(prune_decision(&json!({})), PruneDecision::Keep);
+    }
+
+    #[test]
+    fn other_data_holders_are_kept() {
+        let set = json!({"kind": "StatefulSet", "spec":
+            {"persistentVolumeClaimRetentionPolicy": {"whenDeleted": "Delete"}}});
+        assert_eq!(prune_decision(&set), PruneDecision::Keep);
+        let odd = json!({"kind": "ConfigMap",
+            "metadata": {"annotations": {PRUNE_ANNOTATION: false}}});
+        assert_eq!(prune_decision(&odd), PruneDecision::Keep);
+    }
+
+    #[test]
+    fn replacing_the_whole_template_needs_a_restart() {
+        let want = json!({"spec": {"template": {"spec": {"domain": {}}}}});
+        let live = json!({"spec": {}});
+        let Change::Update(fields) = diff(None, &want, Some(&live)) else {
+            panic!()
+        };
+        assert!(restart_required("VirtualMachine", &fields));
+        let want = json!({"spec": {"templates": 1}});
+        let Change::Update(fields) = diff(None, &want, Some(&live)) else {
+            panic!()
+        };
+        assert!(!restart_required("VirtualMachine", &fields));
     }
 }
