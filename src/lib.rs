@@ -3,9 +3,13 @@
 
 //! The decisions of a GitOps deployment: what to deploy, what changes, what may
 //! be deleted and when it has worked. Only `source` does I/O.
+//! The decisions of a GitOps deployment, with no I/O: what to deploy, what
+//! changes, what may be deleted and when it has worked. [`engine`] runs one
+//! over a [`Cluster`] you supply.
 
 pub mod cluster;
 pub mod diff;
+pub mod engine;
 pub mod health;
 pub mod object;
 pub mod plan;
@@ -17,6 +21,8 @@ pub mod source;
 
 pub use cluster::{Cluster, ClusterError};
 pub use diff::{diff, Change, FieldChange, FieldOp, Segment};
+pub use diff::{diff, Change, FieldChange, FieldOp};
+pub use engine::{Engine, Options, Request, SyncError};
 pub use health::{health, Health};
 pub use object::ObjectRef;
 pub use plan::{DigestKey, Manifests, Plan, PlanError, PlanOptions};
