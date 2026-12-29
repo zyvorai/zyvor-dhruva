@@ -5,13 +5,16 @@
 //! order and report success only once the cluster has processed them.
 //!
 //! `source` fetches, `render` renders, `plan` previews, and [`engine`] runs a
-//! deployment over a [`Cluster`] you supply. `diff`, `prune` and `health` are
-//! pure decisions.
+//! deployment over a [`Cluster`] you supply. The `kube` feature adds a `Cluster`
+//! for a real API server, and `job` builds the Job a deployment runs in.
 
 pub mod cluster;
 pub mod diff;
 pub mod engine;
 pub mod health;
+pub mod job;
+#[cfg(feature = "kube")]
+pub mod kube;
 pub mod object;
 pub mod plan;
 pub mod prune;

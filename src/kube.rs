@@ -1,0 +1,312 @@
+// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+
+//! [`Cluster`] on a real API server, through kube-rs.
+//!
+//! The caller builds the [`Client`], so credentials, TLS and timeouts are its
+//! choice. Error messages from a Secret apply are scrubbed, but kube-rs itself
+//! logs server responses at debug level: do not enable that in production.
+
+use std::collections::HashMap;
+use std::error::Error as _;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use ::kube::api::{DeleteParams, DynamicObject, Patch, PatchParams, Preconditions};
+use ::kube::core::{ApiResource, GroupVersionKind, Request};
+use ::kube::discovery::{self, Scope};
+use ::kube::{Client, Resource};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::Value;
+
+use crate::cluster::{Cluster, ClusterError};
+use crate::object::ObjectRef;
+
+/// The server-side apply field manager of this engine.
+pub const FIELD_MANAGER: &str = "zyvor-gitops";
+
+const REDACTED: &str = "[redacted]";
+
+#[derive(Clone)]
+struct Kind {
+    resource: ApiResource,
+    namespaced: bool,
+}
+
+pub struct KubeCluster {
+    client: Client,
+    force: bool,
+    kinds: Mutex<HashMap<(String, String), Kind>>,
+}
+
+impl KubeCluster {
+    pub fn new(client: Client) -> Self {
+        Self {
+            client,
+            force: false,
+            kinds: Mutex::default(),
+        }
+    }
+
+    /// Takes over fields that other managers own instead of reporting a
+    /// conflict. Only for a user who has seen the conflict and asked for it.
+    pub fn force_conflicts(mut self) -> Self {
+        self.force = true;
+        self
+    }
+
+    /// Deletes the object only while it still has this UID, so that one created
+    /// later under the same name is left alone. Missing objects succeed.
+    pub async fn delete_uid(&self, object: &ObjectRef, uid: &str) -> Result<(), ClusterError> {
+        let request = self.request(object).await?;
+        let params = DeleteParams {
+            preconditions: Some(Preconditions {
+                uid: Some(uid.to_string()),
+                resource_version: None,
+            }),
+            // Stated, because some kinds orphan their dependents by default.
+            ..DeleteParams::background()
+        };
+        let request = request.delete(&object.name, &params).map_err(text)?;
+        match self.client.request_text(request).await {
+            Ok(_) => Ok(()),
+            Err(e) if missing(&e) => Ok(()),
+            Err(e) => Err(failure(e)),
+        }
+    }
+
+    fn kinds(&self) -> MutexGuard<'_, HashMap<(String, String), Kind>> {
+        // Only whole entries are inserted, so a poisoned cache is still good.
+        self.kinds.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The request builder for the collection `object` belongs to.
+    async fn request(&self, object: &ObjectRef) -> Result<Request, ClusterError> {
+        check_segment("name", &object.name)?;
+        let kind = self.kind(object).await?;
+        let namespace = object.namespace.as_str();
+        let namespace = match (kind.namespaced, namespace.is_empty()) {
+            (true, false) => {
+                check_segment("namespace", namespace)?;
+                Some(namespace)
+            }
+            (false, true) => None,
+            (true, true) => return Err(ClusterError(format!("{object}: a namespace is required"))),
+            (false, false) => {
+                return Err(ClusterError(format!(
+                    "{object}: {} is cluster-scoped and takes no namespace",
+                    object.kind
+                )))
+            }
+        };
+        Ok(Request::new(DynamicObject::url_path(
+            &kind.resource,
+            namespace,
+        )))
+    }
+
+    /// Discovery, remembered once it succeeds. A kind that is not found is
+    /// asked for again, as its CRD may have been applied since.
+    async fn kind(&self, object: &ObjectRef) -> Result<Kind, ClusterError> {
+        let key = (object.api_version.clone(), object.kind.clone());
+        if let Some(kind) = self.kinds().get(&key) {
+            return Ok(kind.clone());
+        }
+
+        let (group, version) = object
+            .api_version
+            .rsplit_once('/')
+            .unwrap_or(("", &object.api_version));
+        // Both become part of a URL path.
+        let plain = |s: &str| {
+            s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                && !s.contains("..")
+        };
+        if version.is_empty() || !plain(group) || !plain(version) {
+            return Err(ClusterError(format!(
+                "invalid apiVersion {:?}",
+                object.api_version
+            )));
+        }
+        let gvk = GroupVersionKind::gvk(group, version, &object.kind);
+        let (resource, capabilities) =
+            discovery::pinned_kind(&self.client, &gvk)
+                .await
+                .map_err(|e| {
+                    ClusterError(format!(
+                        "cannot find kind {} in {}: {}",
+                        object.kind,
+                        object.api_version,
+                        message(&e)
+                    ))
+                })?;
+        let kind = Kind {
+            resource,
+            namespaced: capabilities.scope == Scope::Namespaced,
+        };
+        self.kinds().insert(key, kind.clone());
+        Ok(kind)
+    }
+}
+
+impl Cluster for KubeCluster {
+    async fn get(&self, object: &ObjectRef) -> Result<Option<Value>, ClusterError> {
+        let request = self
+            .request(object)
+            .await?
+            .get(&object.name, &Default::default())
+            .map_err(text)?;
+        // The body is parsed here because `Client::request` logs it, Secret
+        // data included, when parsing fails.
+        match self.client.request_text(request).await {
+            Ok(body) => parse(&body).map(Some),
+            Err(e) if missing(&e) => Ok(None),
+            Err(e) => Err(failure(e)),
+        }
+    }
+
+    async fn apply(&self, object: &Value, dry_run: bool) -> Result<Value, ClusterError> {
+        let target = ObjectRef::of(object).ok_or_else(|| {
+            ClusterError("object needs apiVersion, kind and metadata.name".into())
+        })?;
+        let params = PatchParams {
+            dry_run,
+            force: self.force,
+            ..PatchParams::apply(FIELD_MANAGER).validation_strict()
+        };
+        let request = self
+            .request(&target)
+            .await?
+            .patch(&target.name, &params, &Patch::Apply(object))
+            .map_err(text)?;
+        match self.client.request_text(request).await {
+            Ok(body) => parse(&body),
+            Err(e) => Err(ClusterError(scrub(message(&e), object))),
+        }
+    }
+
+    async fn delete(&self, object: &ObjectRef) -> Result<(), ClusterError> {
+        let Some(live) = self.get(object).await? else {
+            return Ok(());
+        };
+        let uid = live
+            .pointer("/metadata/uid")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ClusterError(format!("{object}: the live object has no UID")))?;
+        self.delete_uid(object, uid).await
+    }
+}
+
+fn check_segment(what: &str, value: &str) -> Result<(), ClusterError> {
+    let bad = |c: char| matches!(c, '/' | '%' | '?' | '#') || c.is_whitespace() || c.is_control();
+    if matches!(value, "" | "." | "..") || value.contains(bad) {
+        return Err(ClusterError(format!("invalid {what} {value:?}")));
+    }
+    Ok(())
+}
+
+fn parse(body: &str) -> Result<Value, ClusterError> {
+    // The parser's message is left out: it can quote the body.
+    serde_json::from_str(body)
+        .map_err(|_| ClusterError("the API server's response is not JSON".into()))
+}
+
+fn text(error: impl std::fmt::Display) -> ClusterError {
+    ClusterError(error.to_string())
+}
+
+/// Only the API server saying so counts, not any 404 from something in between.
+fn missing(error: &::kube::Error) -> bool {
+    matches!(error, ::kube::Error::Api(status) if status.reason == "NotFound")
+}
+
+fn failure(error: ::kube::Error) -> ClusterError {
+    ClusterError(message(&error))
+}
+
+/// The server's own message, or the error with its causes.
+fn message(error: &::kube::Error) -> String {
+    if let ::kube::Error::Api(status) = error {
+        if status.message.is_empty() {
+            return format!("HTTP {} {}", status.code, status.reason);
+        }
+        return status.message.clone();
+    }
+    let mut out = error.to_string();
+    let mut cause = error.source();
+    while let Some(e) = cause {
+        let e_text = e.to_string();
+        if !out.contains(&e_text) {
+            out = format!("{out}: {e_text}");
+        }
+        cause = e.source();
+    }
+    out
+}
+
+/// Removes Secret values from a message about applying `object`.
+fn scrub(mut message: String, object: &Value) -> String {
+    if object["apiVersion"] != "v1" || object["kind"] != "Secret" {
+        return message;
+    }
+
+    // What follows these is the offending value in an encoding we cannot
+    // predict (quoted, a byte list, a Go struct), so all of it goes.
+    let quoting = [
+        "Invalid value",
+        "Unsupported value",
+        "valueUnstructured",
+        "got &",
+        "[]byte",
+    ];
+    if let Some(at) = quoting.iter().filter_map(|m| message.find(m)).min() {
+        message.truncate(at);
+        message.push_str(REDACTED);
+    }
+
+    let mut values = Vec::new();
+    for path in ["/data", "/stringData", "/metadata/annotations"] {
+        if let Some(found) = object.pointer(path) {
+            scalars(found, &mut values);
+        }
+    }
+    let mut forms = Vec::new();
+    for value in values {
+        if let Some(plain) = STANDARD
+            .decode(&value)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+        {
+            forms.push(plain);
+        }
+        forms.push(STANDARD.encode(&value));
+        forms.push(value);
+    }
+    let parts: Vec<String> = forms
+        .iter()
+        .flat_map(|form| {
+            let quoted = Value::from(form.as_str()).to_string();
+            let escaped = quoted[1..quoted.len() - 1].to_string();
+            let lines = form.lines().filter(|l| l.len() >= 8).map(str::to_string);
+            lines.chain([escaped, form.clone()])
+        })
+        .collect();
+    let mut parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    // Longest first, so a value is not left half visible. Very short strings
+    // are skipped: replacing them would destroy the message.
+    parts.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    for part in parts.into_iter().filter(|p| p.len() >= 4) {
+        message = message.replace(part, REDACTED);
+    }
+    message
+}
+
+fn scalars(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => map.values().for_each(|v| scalars(v, out)),
+        Value::Array(list) => list.iter().for_each(|v| scalars(v, out)),
+        Value::String(s) => out.push(s.clone()),
+        Value::Null => {}
+        other => out.push(other.to_string()),
+    }
+}

@@ -25,18 +25,18 @@ The product passes its parts in through traits.
 
 ## Built
 
-Revision parsing, three-way diff, prune decisions and health rules. No I/O.
+Git fetch at a commit, rendering, planning with redaction and a digest, the
+apply engine, health rules, a Kubernetes adapter and the deploy Job manifest.
 
 ## Not built, in order
 
-1. Object identity, apply order, and a plan over a whole set of objects.
-2. Redaction: a preview must never show Secret data or cloud-init user data.
-3. Git fetch at a commit: URL scheme allowlist, no option injection, timeout,
-   no symlinks leading out of the checkout.
-4. Kustomize rendering with remote bases, plugins and Helm refused.
-5. Apply with dry run, ownership check and stored last applied set.
-6. The Job, a lock per application, and history.
-7. Product integration.
+1. One flow joining the parts, where apply refuses a plan whose digest was not
+   approved. The digest should also cover live object versions.
+2. Delete with the UID the decision was made on, and errors that tell a conflict
+   from a refusal.
+3. A lock that holds across Jobs, and durable history that protects Secrets.
+4. A command line tool and the Job image.
+5. Product integration.
 
 ## Disks
 
@@ -45,7 +45,7 @@ keeps VMs, volumes, namespaces and CRDs unless the object says `allow`.
 
 ## What competing with Argo CD takes
 
-None of these exist yet.
+None of these exist yet as a product.
 
 | Stage | Needed |
 |---|---|
