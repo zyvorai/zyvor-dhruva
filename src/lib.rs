@@ -9,6 +9,7 @@ pub mod diff;
 pub mod health;
 pub mod object;
 pub mod prune;
+pub mod render;
 pub mod revision;
 
 pub use cluster::{Cluster, ClusterError};
@@ -16,6 +17,7 @@ pub use diff::{diff, Change, FieldChange, FieldOp};
 pub use health::{health, Health};
 pub use object::ObjectRef;
 pub use prune::{prune_decision, restart_required, PruneDecision};
+pub use render::{render, Limits, Mode, Policy, RenderError};
 pub use revision::Revision;
 
 /// Compiles the example in the README.
