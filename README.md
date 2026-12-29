@@ -37,7 +37,9 @@ in a Secret (`--state-namespace`), and keeps the digest key in
 - An application name is up to 63 lowercase letters, digits and hyphens.
 - A commit with no manifests is refused, so the command cannot yet remove a
   whole application.
-- Nothing stops two machines applying the same application at the same moment.
+- While an apply runs it holds a Lease, so a second apply of the same
+  application is refused. If a run was killed, add `--resume`, only once you
+  know it is dead. The lock covers runs that share a `--state-namespace`.
 
 ## Where it differs from a controller-based tool
 

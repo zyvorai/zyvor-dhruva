@@ -26,16 +26,15 @@ The product passes its parts in through traits.
 ## Built
 
 Git fetch at a commit, rendering, planning with redaction and a digest, one flow
-that applies only the approved plan, the apply engine, health rules, a Kubernetes
+that applies only the approved plan, a lock per application, the apply engine, health rules, a Kubernetes
 adapter, a command line tool and the deploy Job manifest.
 
 ## Not built, in order
 
 1. Delete with the UID the decision was made on, and errors that tell a conflict
    from a refusal.
-2. A lock that holds across machines and Jobs.
-3. The Job image and running the apply inside the cluster.
-4. Product integration.
+2. The Job image and running the apply inside the cluster.
+3. Product integration.
 
 ## Disks
 

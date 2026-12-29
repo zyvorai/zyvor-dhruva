@@ -75,6 +75,16 @@ impl<'a, C: Cluster> History<'a, C> {
         }
     }
 
+    /// The Lease that locks an application.
+    pub(super) fn lease(&self, app: &str) -> Result<ObjectRef, ClusterError> {
+        check_name(app)?;
+        Ok(ObjectRef {
+            api_version: "coordination.k8s.io/v1".into(),
+            kind: "Lease".into(),
+            ..self.secret(app)
+        })
+    }
+
     pub async fn load(&self, app: &str) -> Result<State, ClusterError> {
         check_name(app)?;
         let Some(secret) = self.cluster.get(&self.secret(app)).await? else {

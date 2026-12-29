@@ -4,19 +4,21 @@
 //! The parts joined: rendered YAML becomes a plan, and only the plan that was
 //! approved is applied.
 
+mod lock;
 mod state;
 #[cfg(test)]
 mod tests;
 
 use serde_json::Value;
 
-use crate::cluster::{Cluster, ClusterError};
+use crate::cluster::{Cluster, ClusterError, Exclusive};
 use crate::engine::{CancelToken, Clock, Engine, Options, Record, Request, Status, SyncError};
 use crate::object::ObjectRef;
 use crate::plan::{DigestKey, Manifests, Plan, PlanError, PlanOptions};
 use crate::render::{Policy, RenderError};
 use crate::revision::Revision;
 
+use lock::Lock;
 pub use state::{History, State, Summary};
 
 #[derive(Debug)]
@@ -32,6 +34,10 @@ pub enum FlowError {
     },
     /// An earlier deployment never finished. It may still be running.
     Unfinished,
+    /// Another run holds the application.
+    Locked {
+        holder: String,
+    },
 }
 
 impl std::fmt::Display for FlowError {
@@ -44,6 +50,11 @@ impl std::fmt::Display for FlowError {
             Self::NotApproved { current } => write!(
                 f,
                 "the plan is not the one approved (it is now {current}); review it again"
+            ),
+            Self::Locked { holder } => write!(
+                f,
+                "this application is locked by {holder}; wait for it, or if that \
+                 run is no longer alive, resume"
             ),
             Self::Unfinished => f.write_str(
                 "an earlier deployment of this application did not finish; \
@@ -92,12 +103,35 @@ pub async fn plan<C: Cluster>(
 pub struct Approval<'a> {
     pub digest: &'a str,
     pub key: &'a DigestKey,
-    /// Go on although an earlier deployment is still marked as running.
+    /// Take over the lock, and go on although an earlier deployment is still
+    /// marked as running. Only when that run is known to be dead.
     pub resume: bool,
 }
 
-/// Plans again and applies only if the digest is the approved one.
-pub async fn apply<C: Cluster, T: Clock>(
+/// Plans again and applies only if the digest is the approved one. Holds the
+/// application's lock while it does.
+pub async fn apply<C: Exclusive, T: Clock>(
+    cluster: &C,
+    clock: &T,
+    history: &History<'_, C>,
+    deployment: &Deployment<'_>,
+    approval: Approval<'_>,
+    options: Options,
+    cancel: &CancelToken,
+) -> Result<Record, FlowError> {
+    let lease = history.lease(deployment.app).map_err(cluster_error)?;
+    let lock = Lock::acquire(cluster, lease, approval.resume).await?;
+    let result = locked(
+        cluster, clock, history, deployment, approval, options, cancel,
+    )
+    .await;
+    // What happened matters more than a failure to unlock, and a lock left
+    // behind says so itself at the next run.
+    let _ = lock.release().await;
+    result
+}
+
+async fn locked<C: Cluster, T: Clock>(
     cluster: &C,
     clock: &T,
     history: &History<'_, C>,

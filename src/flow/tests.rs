@@ -51,6 +51,35 @@ impl Cluster for Fake {
     }
 }
 
+impl Exclusive for Fake {
+    async fn create(&self, object: &Value) -> Result<bool, ClusterError> {
+        let name = ObjectRef::of(object).unwrap().to_string();
+        let mut all = self.0.lock().unwrap();
+        if all.contains_key(&name) {
+            return Ok(false);
+        }
+        let mut stored = object.clone();
+        stored["metadata"]["resourceVersion"] = json!(1);
+        all.insert(name, stored);
+        Ok(true)
+    }
+
+    async fn replace(&self, object: &Value) -> Result<bool, ClusterError> {
+        let name = ObjectRef::of(object).unwrap().to_string();
+        let mut all = self.0.lock().unwrap();
+        let version = |o: &Value| o["metadata"]["resourceVersion"].as_u64().unwrap();
+        match all.get(&name) {
+            Some(old) if version(old) == version(object) => {
+                let mut stored = object.clone();
+                stored["metadata"]["resourceVersion"] = json!(version(object) + 1);
+                all.insert(name, stored);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
 struct Instant;
 
 impl Clock for Instant {
@@ -78,6 +107,15 @@ fn deployment(yaml: &str) -> Deployment<'_> {
 }
 
 async fn run(cluster: &Fake, yaml: &str, digest: Option<&str>) -> Result<Record, FlowError> {
+    run_with(cluster, yaml, digest, false).await
+}
+
+async fn run_with(
+    cluster: &Fake,
+    yaml: &str,
+    digest: Option<&str>,
+    resume: bool,
+) -> Result<Record, FlowError> {
     let key = DigestKey::new(&[7; 32]).unwrap();
     let history = History::new(cluster, "default");
     let deployment = deployment(yaml);
@@ -86,7 +124,7 @@ async fn run(cluster: &Fake, yaml: &str, digest: Option<&str>) -> Result<Record,
     let approval = Approval {
         digest: digest.unwrap_or(&approved),
         key: &key,
-        resume: false,
+        resume,
     };
     apply(
         cluster,
@@ -105,7 +143,8 @@ async fn an_unapproved_plan_changes_nothing() {
     let cluster = Fake::default();
     let result = run(&cluster, &config("a", "1"), Some("nope")).await;
     assert!(matches!(result, Err(FlowError::NotApproved { .. })));
-    assert!(cluster.names().is_empty());
+    // Only the freed lock is there.
+    assert_eq!(cluster.names(), ["Lease/default/zyvor-dhruva.shop"]);
 }
 
 #[tokio::test]
@@ -162,4 +201,32 @@ async fn names_that_could_share_a_history_are_refused() {
         assert!(history.load(bad).await.is_err(), "{bad}");
     }
     assert!(history.load("my-app").await.is_ok());
+}
+
+#[tokio::test]
+async fn a_held_application_is_left_alone_until_resumed() {
+    let cluster = Fake::default();
+    let lease = History::new(&cluster, "default").lease("shop").unwrap();
+    let other = Lock::acquire(&cluster, lease.clone(), false).await.unwrap();
+    let yaml = config("a", "1");
+
+    let result = run(&cluster, &yaml, None).await;
+    assert!(matches!(result, Err(FlowError::Locked { .. })));
+    assert!(!cluster.names().contains(&"ConfigMap/default/a".to_string()));
+
+    run_with(&cluster, &yaml, None, true).await.unwrap();
+    // The run that lost the lock must not free its successor's.
+    let next = Lock::acquire(&cluster, lease.clone(), false).await.unwrap();
+    other.release().await.unwrap();
+    assert!(Lock::acquire(&cluster, lease.clone(), false).await.is_err());
+    next.release().await.unwrap();
+    assert!(Lock::acquire(&cluster, lease, false).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_refused_apply_frees_the_lock() {
+    let cluster = Fake::default();
+    let yaml = config("a", "1");
+    assert!(run(&cluster, &yaml, Some("nope")).await.is_err());
+    run(&cluster, &yaml, None).await.unwrap();
 }

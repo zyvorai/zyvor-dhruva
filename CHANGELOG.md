@@ -6,6 +6,7 @@
   object's UID and generation. History is kept in a Secret.
 - The `zyvor-dhruva` command: `plan`, `apply` and `history`.
 - Application names that could share one history are refused.
+- A Lease locks an application while it is applied, across machines.
 - The RBAC example grants the Secret access that history needs.
 
 - Pinned revisions, three-way diff, safe pruning and health checks.

@@ -52,3 +52,23 @@ impl<C: Cluster> Cluster for &C {
         (**self).delete(object).await
     }
 }
+
+/// Writes that fail instead of overwriting someone else's. A lock needs them.
+pub trait Exclusive: Cluster {
+    /// Stores a new object. `Ok(false)` if one of that name already exists.
+    fn create(&self, object: &Value) -> impl Future<Output = Result<bool, ClusterError>> + Send;
+
+    /// Replaces the object read earlier. `object` carries the
+    /// `resourceVersion` it was read with; `Ok(false)` if it has changed since.
+    fn replace(&self, object: &Value) -> impl Future<Output = Result<bool, ClusterError>> + Send;
+}
+
+impl<C: Exclusive> Exclusive for &C {
+    async fn create(&self, object: &Value) -> Result<bool, ClusterError> {
+        (**self).create(object).await
+    }
+
+    async fn replace(&self, object: &Value) -> Result<bool, ClusterError> {
+        (**self).replace(object).await
+    }
+}

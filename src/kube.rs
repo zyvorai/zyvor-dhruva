@@ -11,14 +11,14 @@ use std::collections::HashMap;
 use std::error::Error as _;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use ::kube::api::{DeleteParams, DynamicObject, Patch, PatchParams, Preconditions};
+use ::kube::api::{DeleteParams, DynamicObject, Patch, PatchParams, PostParams, Preconditions};
 use ::kube::core::{ApiResource, GroupVersionKind, Request};
 use ::kube::discovery::{self, Scope};
 use ::kube::{Client, Resource};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 
-use crate::cluster::{Cluster, ClusterError};
+use crate::cluster::{Cluster, ClusterError, Exclusive};
 use crate::object::ObjectRef;
 
 /// The server-side apply field manager of this engine.
@@ -195,6 +195,59 @@ impl Cluster for KubeCluster {
             .ok_or_else(|| ClusterError(format!("{object}: the live object has no UID")))?;
         self.delete_uid(object, uid).await
     }
+}
+
+impl Exclusive for KubeCluster {
+    async fn create(&self, object: &Value) -> Result<bool, ClusterError> {
+        let (target, body) = target(object)?;
+        let request = self
+            .request(&target)
+            .await?
+            .create(&writer(), body)
+            .map_err(text)?;
+        match self.client.request_text(request).await {
+            Ok(_) => Ok(true),
+            Err(e) if reason(&e, "AlreadyExists") => Ok(false),
+            Err(e) => Err(ClusterError(scrub(message(&e), object))),
+        }
+    }
+
+    async fn replace(&self, object: &Value) -> Result<bool, ClusterError> {
+        let (target, body) = target(object)?;
+        // Without a version the server would overwrite whatever is there.
+        if object.pointer("/metadata/resourceVersion").is_none() {
+            return Err(ClusterError(format!(
+                "{target}: no resourceVersion to replace"
+            )));
+        }
+        let request = self
+            .request(&target)
+            .await?
+            .replace(&target.name, &writer(), body)
+            .map_err(text)?;
+        match self.client.request_text(request).await {
+            Ok(_) => Ok(true),
+            Err(e) if reason(&e, "Conflict") || missing(&e) => Ok(false),
+            Err(e) => Err(ClusterError(scrub(message(&e), object))),
+        }
+    }
+}
+
+fn writer() -> PostParams {
+    PostParams {
+        field_manager: Some(FIELD_MANAGER.to_string()),
+        ..PostParams::default()
+    }
+}
+
+fn target(object: &Value) -> Result<(ObjectRef, Vec<u8>), ClusterError> {
+    let target = ObjectRef::of(object)
+        .ok_or_else(|| ClusterError("object needs apiVersion, kind and metadata.name".into()))?;
+    Ok((target, object.to_string().into_bytes()))
+}
+
+fn reason(error: &::kube::Error, wanted: &str) -> bool {
+    matches!(error, ::kube::Error::Api(status) if status.reason == wanted)
 }
 
 fn check_segment(what: &str, value: &str) -> Result<(), ClusterError> {

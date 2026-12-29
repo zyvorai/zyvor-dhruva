@@ -11,7 +11,7 @@ use http_body_util::BodyExt;
 use kube::client::Body;
 use serde_json::{json, Value};
 use zyvor_dhruva::kube::KubeCluster;
-use zyvor_dhruva::{Cluster, ObjectRef};
+use zyvor_dhruva::{Cluster, Exclusive, ObjectRef};
 
 #[derive(Debug)]
 struct Seen {
@@ -249,4 +249,27 @@ async fn secret_values_are_not_echoed() {
     let (cluster, _) = fake(move |_| status(422, "Invalid", message));
     let error = cluster.apply(&config_map(), true).await.unwrap_err();
     assert_eq!(error.0, message);
+}
+
+#[tokio::test]
+async fn exclusive_writes_report_who_lost() {
+    let (cluster, log) = fake(|seen| match seen.method.as_str() {
+        "POST" => status(409, "AlreadyExists", "exists"),
+        _ => status(409, "Conflict", "changed"),
+    });
+    let mut object = json!({"apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": {"name": "a", "namespace": "n"}});
+    assert!(!cluster.create(&object).await.unwrap());
+    // Never an unconditional overwrite.
+    assert!(cluster.replace(&object).await.is_err());
+    object["metadata"]["resourceVersion"] = json!("7");
+    assert!(!cluster.replace(&object).await.unwrap());
+    let methods: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.uri.starts_with("/api/v1/namespaces/n/"))
+        .map(|s| s.method.clone())
+        .collect();
+    assert_eq!(methods, ["POST", "PUT"]);
 }

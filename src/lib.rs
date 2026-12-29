@@ -25,7 +25,7 @@ pub mod revision;
 #[cfg(unix)]
 pub mod source;
 
-pub use cluster::{Cluster, ClusterError};
+pub use cluster::{Cluster, ClusterError, Exclusive};
 pub use diff::{diff, Change, FieldChange, FieldOp, Segment};
 pub use engine::{Engine, Options, Request, SyncError};
 pub use health::{health, Health};
