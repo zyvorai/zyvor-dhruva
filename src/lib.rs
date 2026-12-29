@@ -8,13 +8,15 @@ pub mod cluster;
 pub mod diff;
 pub mod health;
 pub mod object;
+pub mod plan;
 pub mod prune;
 pub mod revision;
 
 pub use cluster::{Cluster, ClusterError};
-pub use diff::{diff, Change, FieldChange, FieldOp};
+pub use diff::{diff, Change, FieldChange, FieldOp, Segment};
 pub use health::{health, Health};
 pub use object::ObjectRef;
+pub use plan::{DigestKey, Manifests, Plan, PlanError, PlanOptions};
 pub use prune::{prune_decision, restart_required, PruneDecision};
 pub use revision::Revision;
 
