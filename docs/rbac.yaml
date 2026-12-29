@@ -40,6 +40,32 @@ rules:
   #   resources: ["secrets"]
   #   verbs: ["get", "create", "patch", "delete"]
 ---
+# History is one Secret per application, in `--state-namespace`. `create` cannot
+# be limited to a name, so keep this namespace for dhruva alone.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: zyvor-dhruva-history
+  namespace: gitops
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: zyvor-dhruva-history
+  namespace: gitops
+subjects:
+  - kind: ServiceAccount
+    name: deploy-my-app
+    namespace: gitops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: zyvor-dhruva-history
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:

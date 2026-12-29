@@ -34,6 +34,9 @@ in a Secret (`--state-namespace`), and keeps the digest key in
 - A field changed with `kubectl` shows in the plan as drift. Overwriting it needs
   `--force-conflicts`.
 - `--kustomize /path/to/kustomize` renders with Kustomize.
+- An application name is up to 63 lowercase letters, digits and hyphens.
+- A commit with no manifests is refused, so the command cannot yet remove a
+  whole application.
 - Nothing stops two machines applying the same application at the same moment.
 
 ## Where it differs from a controller-based tool

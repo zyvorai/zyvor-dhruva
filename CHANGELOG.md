@@ -5,6 +5,8 @@
 - `flow`: apply only the plan that was approved; the digest also covers the live
   object's UID and generation. History is kept in a Secret.
 - The `zyvor-dhruva` command: `plan`, `apply` and `history`.
+- Application names that could share one history are refused.
+- The RBAC example grants the Secret access that history needs.
 
 - Pinned revisions, three-way diff, safe pruning and health checks.
 - Secure Git fetching, plain YAML and Kustomize rendering, set planning with a

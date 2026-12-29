@@ -153,3 +153,13 @@ async fn kinds_outside_the_policy_are_refused() {
     let result = run(&cluster, yaml, None).await;
     assert!(matches!(result, Err(FlowError::Policy(_))));
 }
+
+#[tokio::test]
+async fn names_that_could_share_a_history_are_refused() {
+    let cluster = Fake::default();
+    let history = History::new(&cluster, "default");
+    for bad in ["my_app", "My-App", "a/b", "-a", ""] {
+        assert!(history.load(bad).await.is_err(), "{bad}");
+    }
+    assert!(history.load("my-app").await.is_ok());
+}

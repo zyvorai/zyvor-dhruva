@@ -35,6 +35,24 @@ pub struct State {
     pub history: Vec<Summary>,
 }
 
+/// An application name is used as a label value and in a Secret name, so only
+/// names that fit both unchanged are accepted: nothing is rewritten, and two
+/// names can never share a history.
+fn check_name(app: &str) -> Result<(), ClusterError> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let fits = (1..=63).contains(&app.len())
+        && app.chars().all(|c| plain(c) || c == '-')
+        && app.starts_with(plain)
+        && app.ends_with(plain);
+    if fits {
+        return Ok(());
+    }
+    Err(ClusterError(format!(
+        "invalid application name {app:?}: use up to 63 lowercase letters, \
+         digits and hyphens, starting and ending with a letter or digit"
+    )))
+}
+
 pub struct History<'a, C> {
     cluster: &'a C,
     namespace: String,
@@ -53,14 +71,12 @@ impl<'a, C: Cluster> History<'a, C> {
             api_version: "v1".into(),
             kind: "Secret".into(),
             namespace: self.namespace.clone(),
-            name: format!(
-                "zyvor-dhruva.{}",
-                app.to_ascii_lowercase().replace('_', "-")
-            ),
+            name: format!("zyvor-dhruva.{app}"),
         }
     }
 
     pub async fn load(&self, app: &str) -> Result<State, ClusterError> {
+        check_name(app)?;
         let Some(secret) = self.cluster.get(&self.secret(app)).await? else {
             return Ok(State::default());
         };
