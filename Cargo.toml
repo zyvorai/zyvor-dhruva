@@ -10,3 +10,6 @@ description = "Deployment engine library: one pinned commit, three-way diff, saf
 
 [dependencies]
 serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
