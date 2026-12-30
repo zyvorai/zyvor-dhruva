@@ -270,3 +270,25 @@ async fn data_is_not_destroyed_without_being_named() {
         .names()
         .contains(&"PersistentVolumeClaim/default/db".to_string()));
 }
+
+#[tokio::test]
+async fn history_keeps_times_and_reads_entries_without_them() {
+    use base64::Engine as _;
+
+    let cluster = Fake::default();
+    run(&cluster, &config("a", "1"), None).await.unwrap();
+    let history = History::new(&cluster, "default");
+    let entry = history.load("shop").await.unwrap().history.remove(0);
+    assert!(entry.started.is_some() && entry.started <= entry.finished);
+
+    let old = json!({"version": 1, "app": "shop", "record": null, "last": [],
+        "history": [["c", "succeeded", null]]});
+    let data = base64::engine::general_purpose::STANDARD.encode(old.to_string());
+    cluster.edit(
+        "Secret/default/zyvor-dhruva.shop",
+        "/data/state.json",
+        json!(data),
+    );
+    let entry = history.load("shop").await.unwrap().history.remove(0);
+    assert_eq!((entry.started, entry.finished), (None, None));
+}

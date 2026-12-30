@@ -9,7 +9,7 @@
 //! if everything worked, prunes.
 
 mod record;
-mod redact;
+pub(crate) mod redact;
 mod run;
 mod runtime;
 #[cfg(test)]

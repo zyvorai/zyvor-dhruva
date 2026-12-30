@@ -4,6 +4,8 @@
 //! History kept in the cluster, in one Secret per application: the last applied
 //! set can hold Secret values, so it needs a Secret's protection.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use base64::Engine as _;
 use serde_json::{json, Value};
 
@@ -23,6 +25,11 @@ pub struct Summary {
     pub commit: String,
     pub status: String,
     pub error: Option<String>,
+    /// Unix seconds, by the clock of the machine that applied. `None` in
+    /// history written before times were kept, and `started` also when the run
+    /// ended before its first change.
+    pub started: Option<u64>,
+    pub finished: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -167,13 +174,27 @@ impl<C: Cluster> Store for Records<'_, '_, C> {
             .record
             .as_ref()
             .is_some_and(|r| r.status == Status::Running);
-        if running {
-            state.history.pop();
-        }
+        let commit = record.commit.as_str();
+        let earlier = running
+            .then(|| state.history.pop())
+            .flatten()
+            .filter(|s| s.commit == commit)
+            .and_then(|s| s.started);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_secs());
+        let (started, finished) = if record.status == Status::Running {
+            (now, None)
+        } else {
+            (earlier, now)
+        };
         state.history.push(Summary {
-            commit: record.commit.as_str().to_string(),
+            commit: commit.to_string(),
             status: status_name(record.status).to_string(),
             error: record.error.clone(),
+            started,
+            finished,
         });
         let extra = state.history.len().saturating_sub(KEPT_SUMMARIES);
         state.history.drain(..extra);
@@ -246,7 +267,7 @@ fn encode(app: &str, state: &State) -> Value {
     let history: Vec<Value> = state
         .history
         .iter()
-        .map(|s| json!([s.commit, s.status, s.error]))
+        .map(|s| json!([s.commit, s.status, s.error, s.started, s.finished]))
         .collect();
     json!({"version": 1, "app": app, "record": record, "last": state.last, "history": history})
 }
@@ -304,6 +325,8 @@ fn decode(v: &Value) -> Option<State> {
                 commit: text(&s[0])?,
                 status: text(&s[1])?,
                 error: text(&s[2]),
+                started: s[3].as_u64(),
+                finished: s[4].as_u64(),
             })
         })
         .collect::<Option<Vec<_>>>()?;
