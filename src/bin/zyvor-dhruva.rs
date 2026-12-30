@@ -13,10 +13,11 @@ use serde_json::Value;
 use zyvor_dhruva::engine::{CancelToken, Clock, Options, Status};
 use zyvor_dhruva::flow::{self, Approval, Deployment, History};
 use zyvor_dhruva::kube::KubeCluster;
-use zyvor_dhruva::plan::{DigestKey, PlanOptions};
+use zyvor_dhruva::plan::{DigestKey, Manifests, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
 use zyvor_dhruva::source;
-use zyvor_dhruva::Revision;
+use zyvor_dhruva::upgrade::{self, Release};
+use zyvor_dhruva::{Cluster, ObjectRef, Revision};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -70,6 +71,22 @@ enum Command {
         #[command(flatten)]
         target: Target,
         /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check a commit for removed Kubernetes APIs and risky CRD changes.
+    Upgrade {
+        #[command(flatten)]
+        target: Target,
+        /// The Kubernetes release to check against, such as 1.34.
+        #[arg(long)]
+        kube_version: String,
+        /// Compare definitions with those of this earlier commit.
+        #[arg(long, conflicts_with = "live")]
+        against: Option<String>,
+        /// Compare definitions with those in the cluster. Only reads them.
+        #[arg(long)]
+        live: bool,
         #[arg(long)]
         json: bool,
     },
@@ -239,6 +256,30 @@ fn deployment<'a>(
     })
 }
 
+/// The objects of a rendered commit.
+fn manifests(target: &Target, yaml: &str) -> Result<Manifests, Failure> {
+    let options = PlanOptions {
+        default_namespace: target.namespace.clone(),
+        ..PlanOptions::default()
+    };
+    Ok(Manifests::parse(&[yaml], &options)?)
+}
+
+/// The cluster's copy of each definition, where it has one.
+async fn live_definitions(new: &Manifests) -> Result<Vec<Value>, Failure> {
+    let cluster = cluster().await?;
+    let mut found = Vec::new();
+    for definition in upgrade::definitions(new.objects()) {
+        let Some(mut name) = ObjectRef::of(definition) else {
+            continue;
+        };
+        // The only version current clusters serve.
+        name.api_version = "apiextensions.k8s.io/v1".into();
+        found.extend(cluster.get(&name).await?);
+    }
+    Ok(found)
+}
+
 async fn run(command: Command) -> Result<bool, Failure> {
     match command {
         Command::Plan { target, json } => {
@@ -345,6 +386,34 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 print!("{}", report.text());
             }
             Ok(true)
+        }
+        Command::Upgrade {
+            mut target,
+            kube_version,
+            against,
+            live,
+            json,
+        } => {
+            let release = Release::parse(&kube_version).ok_or("--kube-version is written 1.34")?;
+            let (revision, yaml) = rendered(&target)?;
+            let new = manifests(&target, &yaml)?;
+            let previous = if let Some(commit) = against {
+                target.commit = Some(commit);
+                let (_, yaml) = rendered(&target)?;
+                manifests(&target, &yaml)?.objects().to_vec()
+            } else if live {
+                live_definitions(&new).await?
+            } else {
+                Vec::new()
+            };
+            let report = upgrade::advise(new.objects(), &previous, release);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+            } else {
+                println!("commit {} on Kubernetes {release}", revision.as_str());
+                println!("{report}");
+            }
+            Ok(!report.is_breaking())
         }
         Command::History {
             app,
