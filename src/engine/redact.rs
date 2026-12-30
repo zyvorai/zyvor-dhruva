@@ -27,10 +27,10 @@ pub(super) fn is_secret(object: &ObjectRef) -> bool {
 
 /// Holds the values themselves, so it is deliberately not `Debug`.
 #[derive(Default)]
-pub(super) struct Redactor(BTreeSet<String>);
+pub(crate) struct Redactor(BTreeSet<String>);
 
 impl Redactor {
-    pub fn learn(&mut self, object: &Value) {
+    pub(crate) fn learn(&mut self, object: &Value) {
         if ObjectRef::of(object).is_some_and(|r| is_secret(&r)) {
             for (field, encoded) in [("data", true), ("stringData", false)] {
                 let entries = object.get(field).and_then(Value::as_object);
@@ -84,7 +84,7 @@ impl Redactor {
         }
     }
 
-    pub fn clean(&self, message: &str) -> String {
+    pub(crate) fn clean(&self, message: &str) -> String {
         let mut values: Vec<_> = self.0.iter().collect();
         // Longest first, so that no part of a longer value is left behind.
         values.sort_by_key(|v| std::cmp::Reverse(v.len()));
@@ -95,7 +95,7 @@ impl Redactor {
 
     /// A message about a Secret may quote it in a form that cannot be
     /// recognised, so it is dropped altogether.
-    pub fn about(&self, object: &ObjectRef, message: &str) -> String {
+    pub(crate) fn about(&self, object: &ObjectRef, message: &str) -> String {
         if is_secret(object) {
             "the cluster reported an error; it is withheld because this is a Secret".into()
         } else {

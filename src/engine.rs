@@ -27,7 +27,7 @@ use serde_json::Value;
 use crate::cluster::Cluster;
 use crate::object::ObjectRef;
 use crate::revision::Revision;
-use redact::Redactor;
+pub(crate) use redact::Redactor;
 use run::Run;
 
 /// The label and annotation that name the application owning an object.
