@@ -73,6 +73,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Compare two environments' manifests. Reads Git only.
+    Compare(Box<zyvor_dhruva::compare::cli::CompareArgs>),
     /// List the deployments of an application.
     History {
         #[arg(long)]
@@ -344,6 +346,10 @@ async fn run(command: Command) -> Result<bool, Failure> {
             } else {
                 print!("{}", report.text());
             }
+            Ok(true)
+        }
+        Command::Compare(args) => {
+            zyvor_dhruva::compare::cli::run(&args)?;
             Ok(true)
         }
         Command::History {

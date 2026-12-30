@@ -54,6 +54,22 @@ leaves in place. It changes nothing, ignores no field for you and shows no live
 value. A manager name is chosen by the client and is not an identity; the audit
 log is not read.
 
+## Compare two environments
+
+```sh
+zyvor-dhruva compare --repo https://github.com/you/repo --path overlays/staging \
+  --to-path overlays/prod --kustomize /path/to/kustomize
+```
+
+Lists the differences between two rendered environments as likely accidental,
+unclear or likely intended, each with its reason. Use `--to-ref` for a branch per
+environment, `--env` and `--to-env` if an environment calls itself something
+other than its directory or branch, and `--json` for a program.
+
+It reads Git only, never a cluster. The verdicts come from fixed rules and can be
+wrong. Secret values are never shown, and other values only for a few fields such
+as replicas, sizes, ports and images.
+
 ## What the preview warns about
 
 `plan` lists risks: data loss, downtime, added privileges and deletions. They are
@@ -92,6 +108,7 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `diff`, `prune` | Three-way diff with drift; keeps anything that holds data unless it says otherwise |
 | `flow` | Joins the parts and applies only the approved plan |
 | `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
+| `compare` | Differences between two environments, sorted into likely mistakes and likely intended |
 | `health` | Success only once the cluster has processed the change |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
 | `job` | The manifest of the Job a deployment runs in |
