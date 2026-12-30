@@ -613,7 +613,7 @@ fn in_use(target: &ObjectRef, live: &Value, staying: &[ObjectRef]) -> Option<Kee
 
 /// The server stores a Secret's `stringData` as base64 in `data`. Comparing in
 /// that form keeps such a Secret from looking changed for ever.
-fn comparable(object: &Value) -> Value {
+pub(crate) fn comparable(object: &Value) -> Value {
     let mut out = object.clone();
     if object["kind"] != "Secret" || object["apiVersion"] != "v1" {
         return out;
