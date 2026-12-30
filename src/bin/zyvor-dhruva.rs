@@ -64,6 +64,15 @@ enum Command {
         #[arg(long, value_name = "OBJECT")]
         accept_data_loss: Vec<String>,
     },
+    /// Show what was changed outside Git, by whom, and whether to adopt or
+    /// revert it. Changes nothing.
+    Drift {
+        #[command(flatten)]
+        target: Target,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the deployments of an application.
     History {
         #[arg(long)]
@@ -321,6 +330,21 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 }
             }
             Ok(record.status == Status::Succeeded)
+        }
+        Command::Drift { target, json } => {
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let report = zyvor_dhruva::drift::triage(&cluster, &deployment, &state).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+            } else {
+                print!("{}", report.text());
+            }
+            Ok(true)
         }
         Command::History {
             app,

@@ -41,6 +41,19 @@ in a Secret (`--state-namespace`), and keeps the digest key in
   application is refused. If a run was killed, add `--resume`, only once you
   know it is dead. The lock covers runs that share a `--state-namespace`.
 
+## Drift triage
+
+```sh
+zyvor-dhruva drift --app shop --repo https://github.com/you/repo --path deploy
+```
+
+For each object deployed before, `drift` lists the fields that differ from Git,
+who `managedFields` says wrote them, whether Git changed them too, and suggests
+`adopt`, `revert` or `review`. It also lists fields others added, which apply
+leaves in place. It changes nothing, ignores no field for you and shows no live
+value. A manager name is chosen by the client and is not an identity; the audit
+log is not read.
+
 ## What the preview warns about
 
 `plan` lists risks: data loss, downtime, added privileges and deletions. They are
