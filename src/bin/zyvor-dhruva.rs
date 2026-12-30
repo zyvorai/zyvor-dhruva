@@ -73,6 +73,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    Audit(zyvor_dhruva::audit::cli::Args),
     /// List the deployments of an application.
     History {
         #[arg(long)]
@@ -344,6 +345,10 @@ async fn run(command: Command) -> Result<bool, Failure> {
             } else {
                 print!("{}", report.text());
             }
+            Ok(true)
+        }
+        Command::Audit(args) => {
+            args.run()?;
             Ok(true)
         }
         Command::History {

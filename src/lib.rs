@@ -9,6 +9,7 @@
 //! deployment over a [`Cluster`] you supply. The `kube` feature adds a `Cluster`
 //! for a real API server, and `job` builds the Job a deployment runs in.
 
+pub mod audit;
 pub mod cluster;
 pub mod diff;
 pub mod drift;
