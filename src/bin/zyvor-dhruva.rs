@@ -13,6 +13,7 @@ use serde_json::Value;
 use zyvor_dhruva::engine::{CancelToken, Clock, Options, Status};
 use zyvor_dhruva::flow::{self, Approval, Deployment, History};
 use zyvor_dhruva::kube::KubeCluster;
+use zyvor_dhruva::noise;
 use zyvor_dhruva::plan::{DigestKey, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
 use zyvor_dhruva::source;
@@ -72,6 +73,22 @@ enum Command {
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Suggest rules for fields that differ on every plan. Changes nothing.
+    Noise {
+        #[command(flatten)]
+        target: Target,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Write each rule, with its test cases, to a new file here.
+        #[arg(long, value_name = "DIRECTORY")]
+        out: Option<PathBuf>,
+    },
+    /// Run the test cases of rule files. Needs no cluster.
+    NoiseCheck {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
     },
     /// List the deployments of an application.
     History {
@@ -345,6 +362,44 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 print!("{}", report.text());
             }
             Ok(true)
+        }
+        Command::Noise { target, json, out } => {
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let report = noise::analyse(&cluster, &deployment, &state).await?;
+            if json {
+                println!("{:#}", report.to_json());
+            } else {
+                print!("{}", report.text());
+            }
+            if let Some(directory) = out {
+                for file in report.write_rules(&directory)? {
+                    eprintln!("wrote {file}");
+                }
+            }
+            Ok(true)
+        }
+        Command::NoiseCheck { files } => {
+            let mut passed = true;
+            for file in files {
+                let result = std::fs::read(&file)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()))
+                    .and_then(|value| noise::Rule::from_json(&value))
+                    .and_then(|rule| rule.check());
+                match result {
+                    Ok(()) => println!("ok      {}", file.display()),
+                    Err(e) => {
+                        passed = false;
+                        println!("failed  {}: {e}", file.display());
+                    }
+                }
+            }
+            Ok(passed)
         }
         Command::History {
             app,

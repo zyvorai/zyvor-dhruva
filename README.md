@@ -72,6 +72,21 @@ is safe.
 - **Deletions** are limited to what the plan showed, and to the same object: one
   created again under the same name is left alone.
 
+## Fields that differ on every plan
+
+```sh
+zyvor-dhruva noise --app shop --repo https://github.com/you/repo --path deploy --out noise-rules
+zyvor-dhruva noise-check noise-rules/*.json
+```
+
+`noise` looks for fields that the last successful deployment set, that Git has
+not changed since, and that still differ: `1000m` stored as `1`, or an empty
+`env` or a `false` that the server drops. For each it says what to write in Git,
+and `--out` writes a rule with test cases to review in a pull request. Other
+differences are listed by path, since they may be edits by hand. It reads no
+Secrets and changes nothing in the cluster. `plan` does not read rule files, so
+only the change in Git removes the difference today.
+
 ## Where it differs from a controller-based tool
 
 - One Job per deployment, so one noisy application cannot slow the others.
@@ -92,6 +107,7 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `diff`, `prune` | Three-way diff with drift; keeps anything that holds data unless it says otherwise |
 | `flow` | Joins the parts and applies only the approved plan |
 | `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
+| `noise` | Suggests reviewable rules for fields that differ on every plan |
 | `health` | Success only once the cluster has processed the change |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
 | `job` | The manifest of the Job a deployment runs in |

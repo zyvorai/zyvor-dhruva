@@ -18,6 +18,7 @@ pub mod health;
 pub mod job;
 #[cfg(feature = "kube")]
 pub mod kube;
+pub mod noise;
 pub mod object;
 pub mod plan;
 pub mod prune;
