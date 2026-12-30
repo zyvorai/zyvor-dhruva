@@ -115,7 +115,7 @@ fn analyze(plan: &Plan, live: &HashMap<ObjectRef, Value>, state: &State) -> Repo
             .risks()
             .iter()
             .filter(|r| !r.by_prune && r.target == apply.target)
-            .map(|r| format!("{}: {}", r.kind.as_str(), r.reason))
+            .map(|r| owners::printable(&format!("{}: {}", r.kind.as_str(), r.reason)))
             .collect();
         objects.push(found);
     }
@@ -137,7 +137,7 @@ fn object_drift(
 ) -> ObjectDrift {
     let desired = comparable(&apply.object);
     let mut out = ObjectDrift {
-        object: apply.target.to_string(),
+        object: owners::printable(&apply.target.to_string()),
         deleted: false,
         recreate_loses_data: false,
         managed_fields: false,

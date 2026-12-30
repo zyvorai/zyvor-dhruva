@@ -40,17 +40,20 @@ pub(super) struct Entry<'a> {
     fields: &'a Map<String, Value>,
 }
 
-/// Safe to print: no control or bidirectional characters, and not endless.
-pub(super) fn clean(text: &str) -> String {
+/// No control or bidirectional characters, which could rewrite a terminal.
+pub(super) fn printable(text: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
             || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     };
-    let mut out: String = text
-        .chars()
-        .take(LONGEST)
+    text.chars()
         .map(|c| if hidden(c) { '?' } else { c })
-        .collect();
+        .collect()
+}
+
+/// Printable, and not endless.
+pub(super) fn clean(text: &str) -> String {
+    let mut out = printable(&text.chars().take(LONGEST).collect::<String>());
     if text.chars().count() > LONGEST {
         out.push_str("...");
     }
