@@ -73,6 +73,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Say in plain words what applying a commit would do, then show the
+    /// exact changes. Changes nothing.
+    Summarize {
+        #[command(flatten)]
+        target: Target,
+    },
     /// List the deployments of an application.
     History {
         #[arg(long)]
@@ -344,6 +350,18 @@ async fn run(command: Command) -> Result<bool, Failure> {
             } else {
                 print!("{}", report.text());
             }
+            Ok(true)
+        }
+        Command::Summarize { target } => {
+            let key = key(target.key_file.clone())?;
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let plan = flow::plan(&cluster, &deployment, &state).await?;
+            print!("{}", zyvor_dhruva::plain::describe(&plan, &key));
             Ok(true)
         }
         Command::History {

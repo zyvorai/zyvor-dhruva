@@ -19,6 +19,7 @@ pub mod job;
 #[cfg(feature = "kube")]
 pub mod kube;
 pub mod object;
+pub mod plain;
 pub mod plan;
 pub mod prune;
 pub mod render;
