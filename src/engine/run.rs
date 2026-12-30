@@ -507,8 +507,27 @@ impl<'a, C: Cluster, T: Clock> Run<'a, C, T> {
                 Some("other objects of this application depend on it"),
             ));
         }
-        self.call(self.deadline(), self.cluster.delete(object))
-            .await?;
+        let uid = live["metadata"]["uid"].as_str();
+        if let Some(previewed) = &self.request.options.previewed {
+            let wanted = key(object);
+            match previewed.iter().find(|(r, _)| key(r) == wanted) {
+                None => return Ok((Action::Kept, Some("its deletion was not in the preview"))),
+                Some((_, then)) if then.as_deref() != uid => {
+                    return Ok((Action::Kept, Some("it was replaced after the preview")));
+                }
+                Some(_) => {}
+            }
+        }
+        match uid {
+            Some(uid) => {
+                self.call(self.deadline(), self.cluster.delete_uid(object, uid))
+                    .await?
+            }
+            None => {
+                self.call(self.deadline(), self.cluster.delete(object))
+                    .await?
+            }
+        }
         Ok((Action::Pruned, None))
     }
 

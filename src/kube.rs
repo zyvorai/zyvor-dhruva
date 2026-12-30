@@ -54,26 +54,6 @@ impl KubeCluster {
         self
     }
 
-    /// Deletes the object only while it still has this UID, so that one created
-    /// later under the same name is left alone. Missing objects succeed.
-    pub async fn delete_uid(&self, object: &ObjectRef, uid: &str) -> Result<(), ClusterError> {
-        let request = self.request(object).await?;
-        let params = DeleteParams {
-            preconditions: Some(Preconditions {
-                uid: Some(uid.to_string()),
-                resource_version: None,
-            }),
-            // Stated, because some kinds orphan their dependents by default.
-            ..DeleteParams::background()
-        };
-        let request = request.delete(&object.name, &params).map_err(text)?;
-        match self.client.request_text(request).await {
-            Ok(_) => Ok(()),
-            Err(e) if missing(&e) => Ok(()),
-            Err(e) => Err(failure(e)),
-        }
-    }
-
     fn kinds(&self) -> MutexGuard<'_, HashMap<(String, String), Kind>> {
         // Only whole entries are inserted, so a poisoned cache is still good.
         self.kinds.lock().unwrap_or_else(PoisonError::into_inner)
@@ -194,6 +174,24 @@ impl Cluster for KubeCluster {
             .and_then(Value::as_str)
             .ok_or_else(|| ClusterError(format!("{object}: the live object has no UID")))?;
         self.delete_uid(object, uid).await
+    }
+
+    async fn delete_uid(&self, object: &ObjectRef, uid: &str) -> Result<(), ClusterError> {
+        let request = self.request(object).await?;
+        let params = DeleteParams {
+            preconditions: Some(Preconditions {
+                uid: Some(uid.to_string()),
+                resource_version: None,
+            }),
+            // Stated, because some kinds orphan their dependents by default.
+            ..DeleteParams::background()
+        };
+        let request = request.delete(&object.name, &params).map_err(text)?;
+        match self.client.request_text(request).await {
+            Ok(_) => Ok(()),
+            Err(e) if missing(&e) => Ok(()),
+            Err(e) => Err(failure(e)),
+        }
     }
 }
 

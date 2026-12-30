@@ -59,6 +59,10 @@ enum Command {
         /// Continue although an earlier run is still marked as running.
         #[arg(long)]
         resume: bool,
+        /// An object whose data may be destroyed, as the plan names it. Give it
+        /// once for each.
+        #[arg(long, value_name = "OBJECT")]
+        accept_data_loss: Vec<String>,
     },
     /// List the deployments of an application.
     History {
@@ -242,9 +246,14 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 println!("{}", serde_json::to_string_pretty(&preview)?);
             } else {
                 summary(&preview);
+                let accept: String = plan
+                    .data_at_risk(true)
+                    .iter()
+                    .map(|object| format!(" --accept-data-loss {object}"))
+                    .collect();
                 println!(
                     "\nTo apply exactly this:\n  zyvor-dhruva apply <same options> \
-                     --commit {} --approve {}",
+                     --commit {} --approve {}{accept}",
                     plan.revision().as_str(),
                     plan.digest(&key)
                 );
@@ -259,6 +268,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
             adopt,
             force_conflicts,
             resume,
+            accept_data_loss,
         } => {
             let key = key(target.key_file.clone())?;
             let (revision, yaml) = rendered(&target)?;
@@ -285,6 +295,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 digest: &approve,
                 key: &key,
                 resume,
+                accept_data_loss: &accept_data_loss,
             };
             let record = flow::apply(
                 &cluster,
@@ -333,7 +344,8 @@ fn summary(preview: &Value) {
         println!("WARNING: this commit removes every object");
     }
     for item in preview["apply"].as_array().into_iter().flatten() {
-        if item["action"] == "unchanged" {
+        let owner = item.get("ownedBy").and_then(Value::as_str);
+        if item["action"] == "unchanged" && owner.is_none() {
             continue;
         }
         let mut notes = String::new();
@@ -342,9 +354,15 @@ fn summary(preview: &Value) {
             ("restartNeeded", "needs a restart"),
             ("unmanaged", "exists, not yet managed"),
         ] {
-            if item[field] == true {
+            // An owned object is managed, only not by this application.
+            if item[field] == true && !(field == "unmanaged" && owner.is_some()) {
                 notes.push_str(&format!("  [{note}]"));
             }
+        }
+        if let Some(owner) = owner {
+            notes.push_str(&format!(
+                "  [belongs to application {owner}: apply will refuse]"
+            ));
         }
         println!(
             "{:<10}{}{notes}",
@@ -366,11 +384,29 @@ fn summary(preview: &Value) {
     for item in preview["delete"].as_array().into_iter().flatten() {
         println!("delete    {}", text(&item["object"]));
     }
+    for object in preview["leftAlone"].as_array().into_iter().flatten() {
+        println!(
+            "release   {}  (not marked as this application's; it stays)",
+            text(object)
+        );
+    }
     for item in preview["keep"].as_array().into_iter().flatten() {
         println!(
             "keep      {}  ({})",
             text(&item["object"]),
             text(&item["reason"])
+        );
+    }
+    let risks = preview["risks"].as_array().into_iter().flatten();
+    for (i, risk) in risks.enumerate() {
+        if i == 0 {
+            println!("risks:");
+        }
+        println!(
+            "  {:<10}{}: {}",
+            text(&risk["kind"]),
+            text(&risk["object"]),
+            text(&risk["reason"])
         );
     }
     println!("{}", preview["summary"]);

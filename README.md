@@ -41,6 +41,24 @@ in a Secret (`--state-namespace`), and keeps the digest key in
   application is refused. If a run was killed, add `--resume`, only once you
   know it is dead. The lock covers runs that share a `--state-namespace`.
 
+## What the preview warns about
+
+`plan` lists risks: data loss, downtime, added privileges and deletions. They are
+worked out from the objects alone, so a plan with none is not proof that a change
+is safe.
+
+- **Data at risk** must be named to `apply` with `--accept-data-loss`, once for
+  each object; `plan` prints the flags. This covers deleting disks, volumes,
+  VMs, namespaces and definitions, and changes that make Kubernetes delete
+  volumes later.
+- **Virtual machines:** the plan says whether a change needs a restart, or can be
+  applied by live migration or disk hotplug on a cluster set to `LiveUpdate`.
+  These rules are tested against the KubeVirt documentation, not yet on a real
+  KubeVirt cluster.
+- **Ownership:** an object held by another application is marked in the plan.
+- **Deletions** are limited to what the plan showed, and to the same object: one
+  created again under the same name is left alone.
+
 ## Where it differs from a controller-based tool
 
 - One Job per deployment, so one noisy application cannot slow the others.

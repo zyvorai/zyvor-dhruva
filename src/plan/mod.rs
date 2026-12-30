@@ -11,6 +11,7 @@ mod digest;
 mod order;
 mod parse;
 mod redact;
+mod risk;
 #[cfg(test)]
 mod tests;
 
@@ -23,8 +24,10 @@ pub use digest::DigestKey;
 pub use order::{Order, Stage, WAVE_ANNOTATION};
 pub use parse::{Manifests, PlanOptions, MAX_SOURCE_BYTES};
 pub use redact::REDACTED;
+pub use risk::{Risk, RiskKind, VmImpact};
 
 use crate::diff::{diff, Change, FieldOp};
+use crate::engine::APP_KEY;
 use crate::object::ObjectRef;
 use crate::prune::{prune_decision, restart_required, PruneDecision};
 use crate::revision::Revision;
@@ -125,6 +128,14 @@ pub struct Apply {
     pub restart_needed: bool,
     /// It exists but no earlier deployment recorded it.
     pub unmanaged: bool,
+    /// The application named on the live object. After [`Plan::for_app`], only
+    /// one that is not this application, so applying would be refused.
+    pub owner: Option<String>,
+    /// Every application the live object names; its label and annotation can
+    /// disagree.
+    owners: Vec<String>,
+    /// What the change does to a running virtual machine.
+    pub vm_impact: Option<VmImpact>,
     /// UID and generation of the live object. An approval covers them, so an
     /// object replaced or edited since the preview needs a new one.
     pub live_version: (Option<String>, Option<u64>),
@@ -136,6 +147,10 @@ pub struct Delete {
     /// So that an object recreated since the approval is not the one deleted.
     pub uid: Option<String>,
     pub order: Order,
+    /// After [`Plan::for_app`]: it is not marked as this application's, so it
+    /// is no longer tracked and stays in the cluster.
+    pub left_alone: bool,
+    owners: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +189,7 @@ pub struct Plan {
     applies: Vec<Apply>,
     deletes: Vec<Delete>,
     kept: Vec<Kept>,
+    risks: Vec<Risk>,
     removes_everything: bool,
 }
 
@@ -222,6 +238,7 @@ impl Plan {
             .collect();
 
         let mut wanted = HashSet::new();
+        let mut risks = Vec::new();
         let mut applies = Vec::new();
         for object in manifests.objects() {
             let target = ObjectRef::of(object).ok_or(PlanError::BadRecord)?;
@@ -244,7 +261,11 @@ impl Plan {
                 ),
                 Change::Unchanged => (false, false),
             };
+            risk::of_apply(&target, &change, object, now.as_ref(), &mut risks);
             applies.push(Apply {
+                owner: now.as_ref().and_then(|o| owners_of(o).into_iter().next()),
+                owners: now.as_ref().map(owners_of).unwrap_or_default(),
+                vm_impact: risk::vm_impact(&target, &change, now.as_ref()),
                 order: Order::of(object).map_err(|()| PlanError::BadWave(target.clone()))?,
                 unmanaged: before.is_none() && now.is_some(),
                 object: object.clone(),
@@ -292,18 +313,24 @@ impl Plan {
                         record: record.clone(),
                     });
                 }
-                None => deletes.push(Delete {
-                    target: target.clone(),
-                    uid: now
-                        .pointer("/metadata/uid")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    order: Order::of(now).unwrap_or_else(|()| Order::unannotated(target)),
-                }),
+                None => {
+                    risk::of_delete(target, now, &mut risks);
+                    deletes.push(Delete {
+                        target: target.clone(),
+                        uid: now
+                            .pointer("/metadata/uid")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        order: Order::of(now).unwrap_or_else(|()| Order::unannotated(target)),
+                        left_alone: false,
+                        owners: owners_of(now),
+                    });
+                }
             }
         }
         deletes.sort_by(|a, b| (b.order, &b.target).cmp(&(a.order, &a.target)));
         kept.sort_by(|a, b| a.target.cmp(&b.target));
+        risks.sort_by(|a, b| (a.kind, &a.target, &a.reason).cmp(&(b.kind, &b.target, &b.reason)));
 
         Ok(Self {
             revision,
@@ -311,7 +338,43 @@ impl Plan {
             applies,
             deletes,
             kept,
+            risks,
         })
+    }
+
+    /// Says which application is being deployed, so that only objects owned by
+    /// another one are reported as owned, and objects that pruning would not
+    /// touch are not shown as deletions.
+    pub fn for_app(mut self, app: &str) -> Self {
+        for apply in &mut self.applies {
+            apply.owner = apply.owners.iter().find(|o| *o != app).cloned();
+        }
+        for delete in &mut self.deletes {
+            delete.left_alone = delete.owners.is_empty() || delete.owners.iter().any(|o| o != app);
+            if delete.left_alone {
+                self.risks
+                    .retain(|r| !(r.by_prune && r.target == delete.target));
+            }
+        }
+        self
+    }
+
+    /// What could go wrong, data loss first.
+    pub fn risks(&self) -> &[Risk] {
+        &self.risks
+    }
+
+    /// The objects whose data the plan puts at risk, each once. With `prune`
+    /// off, deletions do not happen and are left out.
+    pub fn data_at_risk(&self, prune: bool) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .risks
+            .iter()
+            .filter(|r| r.kind == RiskKind::DataLoss && (prune || !r.by_prune))
+            .map(|r| r.target.to_string())
+            .collect();
+        out.dedup();
+        out
     }
 
     pub fn revision(&self) -> &Revision {
@@ -380,13 +443,14 @@ impl Plan {
                     changes,
                     [a.drifted, a.restart_needed, a.unmanaged],
                     a.live_version,
+                    a.owner,
                 ])
             })
             .collect();
         let deletes: Vec<Value> = self
             .deletes
             .iter()
-            .map(|d| json!([identity(&d.target), d.uid]))
+            .map(|d| json!([identity(&d.target), d.uid, d.left_alone]))
             .collect();
         let kept: Vec<Value> = self
             .kept
@@ -394,7 +458,7 @@ impl Plan {
             .map(|k| json!([identity(&k.target), reason(k.reason)]))
             .collect();
         key.sign(&json!([
-            "zyvor-dhruva plan 1",
+            "zyvor-dhruva plan 2",
             self.revision.as_str(),
             applies,
             deletes,
@@ -410,12 +474,27 @@ impl Plan {
         let deletes: Vec<Value> = self
             .deletes
             .iter()
+            .filter(|d| !d.left_alone)
             .map(|d| json!({"object": d.target.to_string(), "wave": d.order.wave}))
+            .collect();
+        let left_alone: Vec<Value> = self
+            .deletes
+            .iter()
+            .filter(|d| d.left_alone)
+            .map(|d| d.target.to_string().into())
             .collect();
         let kept: Vec<Value> = self
             .kept
             .iter()
             .map(|k| json!({"object": k.target.to_string(), "reason": reason(k.reason)}))
+            .collect();
+        let risks: Vec<Value> = self
+            .risks
+            .iter()
+            .map(|r| {
+                json!({"kind": r.kind.as_str(), "object": r.target.to_string(),
+                    "reason": r.reason})
+            })
             .collect();
         json!({
             "revision": self.revision.as_str(),
@@ -429,10 +508,14 @@ impl Plan {
                 "keep": kept.len(),
                 "drift": count(&|a| a.drifted),
                 "restart": count(&|a| a.restart_needed),
+                "risks": risks.len(),
             },
+            "risks": risks,
+            "dataAtRisk": self.data_at_risk(true),
             "apply": applies,
             "delete": deletes,
             "keep": kept,
+            "leftAlone": left_alone,
         })
     }
 }
@@ -446,6 +529,12 @@ fn preview_apply(a: &Apply) -> Value {
     out.insert("drift".into(), a.drifted.into());
     out.insert("restartNeeded".into(), a.restart_needed.into());
     out.insert("unmanaged".into(), a.unmanaged.into());
+    if let Some(owner) = &a.owner {
+        out.insert("ownedBy".into(), owner.clone().into());
+    }
+    if let Some(impact) = a.vm_impact {
+        out.insert("vmImpact".into(), impact.as_str().into());
+    }
     match &a.change {
         Change::Create => {
             out.insert("manifest".into(), redact::object(&a.object));
@@ -471,6 +560,14 @@ fn preview_apply(a: &Apply) -> Value {
         Change::Unchanged => {}
     }
     Value::Object(out)
+}
+
+fn owners_of(live: &Value) -> Vec<String> {
+    ["annotations", "labels"]
+        .iter()
+        .filter_map(|f| live["metadata"][*f][APP_KEY].as_str())
+        .map(str::to_string)
+        .collect()
 }
 
 fn identity(r: &ObjectRef) -> Value {

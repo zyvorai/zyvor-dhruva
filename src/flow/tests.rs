@@ -116,6 +116,20 @@ async fn run_with(
     digest: Option<&str>,
     resume: bool,
 ) -> Result<Record, FlowError> {
+    run_full(cluster, yaml, digest, resume, &[]).await
+}
+
+async fn run_accepting(cluster: &Fake, yaml: &str, accept: &[String]) -> Result<Record, FlowError> {
+    run_full(cluster, yaml, None, false, accept).await
+}
+
+async fn run_full(
+    cluster: &Fake,
+    yaml: &str,
+    digest: Option<&str>,
+    resume: bool,
+    accept_data_loss: &[String],
+) -> Result<Record, FlowError> {
     let key = DigestKey::new(&[7; 32]).unwrap();
     let history = History::new(cluster, "default");
     let deployment = deployment(yaml);
@@ -125,6 +139,7 @@ async fn run_with(
         digest: digest.unwrap_or(&approved),
         key: &key,
         resume,
+        accept_data_loss,
     };
     apply(
         cluster,
@@ -229,4 +244,29 @@ async fn a_refused_apply_frees_the_lock() {
     let yaml = config("a", "1");
     assert!(run(&cluster, &yaml, Some("nope")).await.is_err());
     run(&cluster, &yaml, None).await.unwrap();
+}
+
+#[tokio::test]
+async fn data_is_not_destroyed_without_being_named() {
+    let cluster = Fake::default();
+    let claim = "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: db\n  \
+                 annotations: {dhruva.zyvor.dev/prune: allow}\n";
+    let both = format!("{claim}---\n{}", config("a", "1"));
+    run(&cluster, &both, None).await.unwrap();
+    let rest = config("a", "1");
+
+    let refused = run(&cluster, &rest, None).await;
+    let Err(FlowError::DataLoss { objects }) = refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(objects, ["PersistentVolumeClaim/default/db"]);
+    assert!(cluster
+        .names()
+        .contains(&"PersistentVolumeClaim/default/db".to_string()));
+
+    let done = run_accepting(&cluster, &rest, &objects).await.unwrap();
+    assert_eq!(done.status, Status::Succeeded);
+    assert!(!cluster
+        .names()
+        .contains(&"PersistentVolumeClaim/default/db".to_string()));
 }

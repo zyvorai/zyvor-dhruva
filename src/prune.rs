@@ -30,6 +30,15 @@ pub enum PruneDecision {
     Keep,
 }
 
+/// Whether deleting this object can destroy data.
+pub fn holds_data(live: &Value) -> bool {
+    match live.get("kind").and_then(Value::as_str) {
+        Some("StatefulSet") => deletes_claims(live),
+        Some(kind) => HOLDS_DATA.contains(&kind),
+        None => true,
+    }
+}
+
 /// `live` is the object as it is in the cluster.
 pub fn prune_decision(live: &Value) -> PruneDecision {
     let annotation = live
@@ -41,9 +50,8 @@ pub fn prune_decision(live: &Value) -> PruneDecision {
     let kind = live.get("kind").and_then(Value::as_str);
     match (annotation, kind) {
         (Some("allow"), _) => PruneDecision::Delete,
-        (Some(_), _) | (None, None) => PruneDecision::Keep,
-        (None, Some(kind)) if HOLDS_DATA.contains(&kind) => PruneDecision::Keep,
-        (None, Some("StatefulSet")) if deletes_claims(live) => PruneDecision::Keep,
+        (Some(_), _) => PruneDecision::Keep,
+        _ if holds_data(live) => PruneDecision::Keep,
         _ => PruneDecision::Delete,
     }
 }

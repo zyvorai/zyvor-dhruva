@@ -317,7 +317,7 @@ fn drift_restart_and_adoption_are_reported() {
     let record = plan(yaml, &[], &[]).record();
     let mut live = record[0].clone();
     live["spec"]["template"]["spec"]["cores"] = 8.into();
-    let next = plan(yaml, &record, &[live.clone()]);
+    let next = plan(yaml, &record, std::slice::from_ref(&live));
     assert!(next.applies()[0].drifted && next.applies()[0].restart_needed);
     assert!(plan(yaml, &[], &[live]).applies()[0].unmanaged);
     // Deleted by hand.
@@ -363,5 +363,195 @@ fn the_digest_covers_the_commit_and_the_plan() {
     assert_eq!(
         plan(&(a.clone() + &b), &[], &[]).digest(&key()),
         plan(&(b + &a), &[], &[]).digest(&key())
+    );
+}
+
+fn live_of(yaml: &str) -> Value {
+    parse(yaml).objects()[0].clone()
+}
+
+fn vm(spec: &str) -> String {
+    format!(
+        "apiVersion: kubevirt.io/v1\nkind: VirtualMachine\nmetadata: {{name: vm}}\nspec: {spec}\n"
+    )
+}
+
+/// The impact of going from one VM spec to another.
+fn impact(before: &str, after: &str) -> Option<VmImpact> {
+    let before = live_of(&vm(before));
+    let made = plan(
+        &vm(after),
+        std::slice::from_ref(&before),
+        std::slice::from_ref(&before),
+    );
+    made.applies()[0].vm_impact
+}
+
+#[test]
+fn a_vm_change_says_what_happens_to_the_running_machine() {
+    let spec = |domain: &str, extra: &str| {
+        format!("{{runStrategy: Always, template: {{spec: {{domain: {domain}{extra}}}}}}}")
+    };
+    let base = spec("{cpu: {sockets: 2}, memory: {guest: 2Gi}}", "");
+    let with = |domain: &str| impact(&base, &spec(domain, ""));
+    assert_eq!(
+        with("{cpu: {sockets: 4}, memory: {guest: 2Gi}}"),
+        Some(VmImpact::LiveMigration)
+    );
+    assert_eq!(
+        with("{cpu: {sockets: 2}, memory: {guest: 4096Mi}}"),
+        Some(VmImpact::LiveMigration)
+    );
+    for smaller in [
+        "{cpu: {sockets: 1}, memory: {guest: 2Gi}}",
+        "{cpu: {sockets: 2}, memory: {guest: 1Gi}}",
+        "{cpu: {sockets: 4, cores: 2}, memory: {guest: 2Gi}}",
+    ] {
+        assert_eq!(with(smaller), Some(VmImpact::Restart), "{smaller}");
+    }
+    let same = "{cpu: {sockets: 2}, memory: {guest: 2Gi}}";
+    assert_eq!(
+        impact(&base, &spec(same, ", nodeSelector: {zone: a}")),
+        Some(VmImpact::NextMigration)
+    );
+    assert_eq!(
+        impact(&base, &spec(same, ", tolerations: [{key: k}]")),
+        Some(VmImpact::Restart)
+    );
+    assert_eq!(
+        impact(&base, &base.replace("Always", "Halted")),
+        Some(VmImpact::Stop)
+    );
+    // Nothing runs, so nothing is interrupted.
+    let off = base.replace("Always", "Halted");
+    assert_eq!(impact(&off, &off.replace("sockets: 2", "sockets: 1")), None);
+}
+
+#[test]
+fn a_disk_is_hot_only_if_it_may_be() {
+    let spec = |disks: &str, volumes: &str| {
+        format!(
+            "{{template: {{spec: {{domain: {{devices: {{disks: {disks}}}}}, volumes: {volumes}}}}}}}"
+        )
+    };
+    let root = "{name: root, persistentVolumeClaim: {claimName: r}}";
+    let before = spec("[{name: root}]", &format!("[{root}]"));
+    let added = |source: &str| {
+        spec(
+            "[{name: root}, {name: extra}]",
+            &format!("[{root}, {{name: extra, persistentVolumeClaim: {source}}}]"),
+        )
+    };
+    let hot = added("{claimName: e, hotpluggable: true}");
+    assert_eq!(impact(&before, &hot), Some(VmImpact::Hotplug));
+    assert_eq!(
+        impact(&before, &added("{claimName: e}")),
+        Some(VmImpact::Restart)
+    );
+    assert_eq!(impact(&hot, &before), Some(VmImpact::Hotplug));
+
+    let live = live_of(&vm(&hot));
+    let removal = plan(
+        &vm(&before),
+        std::slice::from_ref(&live),
+        std::slice::from_ref(&live),
+    );
+    assert!(removal
+        .risks()
+        .iter()
+        .any(|r| r.reason == "detaches the disk extra"));
+    assert!(removal.data_at_risk(true).is_empty());
+}
+
+#[test]
+fn deleting_data_is_named_and_needs_pruning() {
+    let claim = "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: db\n  \
+                 annotations: {dhruva.zyvor.dev/prune: allow}\n";
+    let gone = [live_of(claim), live_of(&object("ConfigMap", "c"))];
+    let made = plan(&object("ConfigMap", "c"), &gone, &gone);
+    assert_eq!(
+        made.data_at_risk(true),
+        ["PersistentVolumeClaim/default/db"]
+    );
+    assert!(made.data_at_risk(false).is_empty());
+    assert_eq!(made.risks()[0].kind, RiskKind::DataLoss);
+
+    // Without the annotation it is kept, so nothing is at risk.
+    let kept = [live_of(&claim.replace("allow", "never"))];
+    let made = plan(&object("ConfigMap", "c"), &kept, &kept);
+    assert!(made.risks().is_empty());
+}
+
+#[test]
+fn only_new_privileges_are_flagged() {
+    let pod = |security: &str| {
+        format!(
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {{name: d}}\nspec:\n  \
+             template:\n    spec:\n      containers:\n      - name: app\n        \
+             image: i\n        securityContext: {security}\n"
+        )
+    };
+    let flags = |before: &str, after: &str| {
+        let live = live_of(&pod(before));
+        let made = plan(
+            &pod(after),
+            std::slice::from_ref(&live),
+            std::slice::from_ref(&live),
+        );
+        made.risks()
+            .iter()
+            .filter(|r| r.kind == RiskKind::Privilege)
+            .map(|r| r.reason.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        flags("{}", "{privileged: true, capabilities: {add: [NET_ADMIN]}}"),
+        [
+            "container app adds NET_ADMIN",
+            "container app is privileged"
+        ]
+    );
+    assert!(flags(
+        "{privileged: true}",
+        "{privileged: true, runAsNonRoot: false}"
+    )
+    .is_empty());
+}
+
+#[test]
+fn another_applications_object_is_shown_and_changes_the_digest() {
+    let yaml = object("ConfigMap", "a");
+    let mut theirs = live_of(&yaml);
+    theirs["metadata"]["labels"] = json!({"dhruva.zyvor.dev/app": "billing"});
+    let made = plan(&yaml, &[], std::slice::from_ref(&theirs)).for_app("shop");
+    assert_eq!(made.preview(&key())["apply"][0]["ownedBy"], "billing");
+    let ours = plan(&yaml, &[], &[theirs]).for_app("billing");
+    assert_eq!(ours.applies()[0].owner, None);
+    assert_ne!(made.digest(&key()), ours.digest(&key()));
+}
+
+#[test]
+fn what_pruning_would_leave_is_not_shown_as_deleted() {
+    let claim = "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: db\n  \
+                 annotations: {dhruva.zyvor.dev/prune: allow}\n";
+    let gone = [live_of(claim)];
+    let keep = object("ConfigMap", "c");
+    let made = plan(&keep, &gone, &gone).for_app("shop");
+    assert!(made.deletes()[0].left_alone);
+    assert!(made.risks().is_empty());
+    let shown = made.preview(&key());
+    assert_eq!(shown["delete"], json!([]));
+    assert_eq!(
+        shown["leftAlone"],
+        json!(["PersistentVolumeClaim/default/db"])
+    );
+
+    let mut ours = gone[0].clone();
+    ours["metadata"]["labels"] = json!({"dhruva.zyvor.dev/app": "shop"});
+    let made = plan(&keep, &gone, &[ours]).for_app("shop");
+    assert!(!made.deletes()[0].left_alone);
+    assert_eq!(
+        made.data_at_risk(true),
+        ["PersistentVolumeClaim/default/db"]
     );
 }

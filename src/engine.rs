@@ -25,6 +25,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::cluster::Cluster;
+use crate::object::ObjectRef;
 use crate::revision::Revision;
 use redact::Redactor;
 use run::Run;
@@ -45,6 +46,9 @@ pub struct Options {
     pub adopt_unowned: bool,
     /// Accept a deployment with no objects, which prunes everything.
     pub allow_empty: bool,
+    /// The deletions a preview showed, each with the UID it was decided on.
+    /// When set, pruning deletes nothing else.
+    pub previewed: Option<Vec<(ObjectRef, Option<String>)>>,
 }
 
 impl Default for Options {
@@ -55,6 +59,7 @@ impl Default for Options {
             prune: true,
             adopt_unowned: false,
             allow_empty: false,
+            previewed: None,
         }
     }
 }

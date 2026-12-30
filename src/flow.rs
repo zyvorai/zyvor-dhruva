@@ -34,6 +34,10 @@ pub enum FlowError {
     },
     /// An earlier deployment never finished. It may still be running.
     Unfinished,
+    /// The plan puts data at risk and these objects were not accepted.
+    DataLoss {
+        objects: Vec<String>,
+    },
     /// Another run holds the application.
     Locked {
         holder: String,
@@ -50,6 +54,11 @@ impl std::fmt::Display for FlowError {
             Self::NotApproved { current } => write!(
                 f,
                 "the plan is not the one approved (it is now {current}); review it again"
+            ),
+            Self::DataLoss { objects } => write!(
+                f,
+                "data is at risk; accept each of these by name to go on: {}",
+                objects.join(", ")
             ),
             Self::Locked { holder } => write!(
                 f,
@@ -96,7 +105,9 @@ pub async fn plan<C: Cluster>(
             live.push(object);
         }
     }
-    Plan::new(deployment.revision.clone(), &manifests, &state.last, &live).map_err(FlowError::Plan)
+    Plan::new(deployment.revision.clone(), &manifests, &state.last, &live)
+        .map(|plan| plan.for_app(deployment.app))
+        .map_err(FlowError::Plan)
 }
 
 /// What an apply was allowed to do.
@@ -106,6 +117,8 @@ pub struct Approval<'a> {
     /// Take over the lock, and go on although an earlier deployment is still
     /// marked as running. Only when that run is known to be dead.
     pub resume: bool,
+    /// Every object in [`Plan::data_at_risk`], as written there.
+    pub accept_data_loss: &'a [String],
 }
 
 /// Plans again and applies only if the digest is the approved one. Holds the
@@ -137,7 +150,7 @@ async fn locked<C: Cluster, T: Clock>(
     history: &History<'_, C>,
     deployment: &Deployment<'_>,
     approval: Approval<'_>,
-    options: Options,
+    mut options: Options,
     cancel: &CancelToken,
 ) -> Result<Record, FlowError> {
     let state = history.load(deployment.app).await.map_err(cluster_error)?;
@@ -153,6 +166,20 @@ async fn locked<C: Cluster, T: Clock>(
     if current != approval.digest {
         return Err(FlowError::NotApproved { current });
     }
+    let objects: Vec<String> = plan
+        .data_at_risk(options.prune)
+        .into_iter()
+        .filter(|object| !approval.accept_data_loss.contains(object))
+        .collect();
+    if !objects.is_empty() {
+        return Err(FlowError::DataLoss { objects });
+    }
+    options.previewed = Some(
+        plan.deletes()
+            .iter()
+            .map(|d| (d.target.clone(), d.uid.clone()))
+            .collect(),
+    );
 
     // Before the first change, remember the old set and the new one, so that a
     // crash cannot lose track of anything.

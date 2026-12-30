@@ -37,6 +37,27 @@ pub trait Cluster: Send + Sync {
 
     /// Deleting a missing object succeeds.
     fn delete(&self, object: &ObjectRef) -> impl Future<Output = Result<(), ClusterError>> + Send;
+
+    /// Deletes the object only while it still has this UID, so that one created
+    /// later under the same name is left alone. Missing objects succeed.
+    ///
+    /// This default reads and then deletes, which leaves a moment in between.
+    /// An adapter should have the server check the UID instead.
+    fn delete_uid(
+        &self,
+        object: &ObjectRef,
+        uid: &str,
+    ) -> impl Future<Output = Result<(), ClusterError>> + Send {
+        async move {
+            let Some(live) = self.get(object).await? else {
+                return Ok(());
+            };
+            if live["metadata"]["uid"] != uid {
+                return Err(ClusterError(format!("{object} was replaced")));
+            }
+            self.delete(object).await
+        }
+    }
 }
 
 impl<C: Cluster> Cluster for &C {
@@ -50,6 +71,10 @@ impl<C: Cluster> Cluster for &C {
 
     async fn delete(&self, object: &ObjectRef) -> Result<(), ClusterError> {
         (**self).delete(object).await
+    }
+
+    async fn delete_uid(&self, object: &ObjectRef, uid: &str) -> Result<(), ClusterError> {
+        (**self).delete_uid(object, uid).await
     }
 }
 

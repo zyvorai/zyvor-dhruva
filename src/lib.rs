@@ -30,7 +30,7 @@ pub use diff::{diff, Change, FieldChange, FieldOp, Segment};
 pub use engine::{Engine, Options, Request, SyncError};
 pub use health::{health, Health};
 pub use object::ObjectRef;
-pub use plan::{DigestKey, Manifests, Plan, PlanError, PlanOptions};
+pub use plan::{DigestKey, Manifests, Plan, PlanError, PlanOptions, Risk, RiskKind, VmImpact};
 pub use prune::{prune_decision, restart_required, PruneDecision};
 pub use render::{render, Limits, Mode, Policy, RenderError};
 pub use revision::Revision;

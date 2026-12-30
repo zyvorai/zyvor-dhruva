@@ -554,3 +554,39 @@ async fn a_sync_can_move_between_threads() {
     let record = send(engine.sync(request(1, &waves), &cancel)).await;
     assert!(record.is_ok());
 }
+
+#[tokio::test(start_paused = true)]
+async fn pruning_deletes_only_what_was_previewed() {
+    let engine = engine();
+    sync(
+        &engine,
+        1,
+        &[vec![config("a"), config("b"), config("c"), config("d")]],
+    )
+    .await;
+    for (name, uid) in [("b", "1"), ("c", "2"), ("d", "3")] {
+        let key = format!("ConfigMap/apps/{name}");
+        engine.cluster().state().live.get_mut(&key).unwrap()["metadata"]["uid"] = uid.into();
+    }
+    engine.cluster().log();
+
+    let named = |name: &str| ObjectRef::of(&config(name)).unwrap();
+    let waves = [vec![config("a")]];
+    let mut request = request(2, &waves);
+    // `c` was another object then, and `d` was not in the preview.
+    request.options.previewed = Some(vec![
+        (named("b"), Some("1".into())),
+        (named("c"), Some("old".into())),
+    ]);
+    let record = engine.sync(request, &CancelToken::new()).await.unwrap();
+    assert_eq!(record.status, Status::Succeeded);
+    let deletes: Vec<_> = engine
+        .cluster()
+        .log()
+        .into_iter()
+        .filter(|l| l.starts_with("delete"))
+        .collect();
+    assert_eq!(deletes, ["delete ConfigMap/apps/b"]);
+    assert!(engine.cluster().has("ConfigMap/apps/c"));
+    assert!(engine.cluster().has("ConfigMap/apps/d"));
+}
