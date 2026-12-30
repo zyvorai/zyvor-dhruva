@@ -6,7 +6,7 @@
 
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
-use sha2::Sha256;
+use sha2::{Digest as _, Sha256};
 
 use crate::diff::Segment;
 
@@ -31,12 +31,20 @@ impl DigestKey {
         canonical(value, &mut text);
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.0).expect("any key length");
         mac.update(text.as_bytes());
-        mac.finalize()
-            .into_bytes()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        hex(&mac.finalize().into_bytes())
     }
+}
+
+/// Tells whether two renders are the same. Not an approval: it is unkeyed, so
+/// it is only stored beside the manifests themselves and never shown.
+pub(super) fn fingerprint(value: &Value) -> String {
+    let mut text = String::new();
+    canonical(value, &mut text);
+    hex(&Sha256::digest(text.as_bytes()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub(super) fn segments(segments: &[Segment]) -> Value {

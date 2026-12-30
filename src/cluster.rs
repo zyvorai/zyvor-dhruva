@@ -88,6 +88,23 @@ pub trait Exclusive: Cluster {
     fn replace(&self, object: &Value) -> impl Future<Output = Result<bool, ClusterError>> + Send;
 }
 
+/// What `explain` reads besides the objects themselves. Read only.
+pub trait Evidence: Cluster {
+    /// The events about this object, only those of `uid` when it is given.
+    fn events(
+        &self,
+        object: &ObjectRef,
+        uid: Option<&str>,
+    ) -> impl Future<Output = Result<Vec<Value>, ClusterError>> + Send;
+
+    /// The pods of a namespace that carry all of these labels.
+    fn pods(
+        &self,
+        namespace: &str,
+        labels: &[(String, String)],
+    ) -> impl Future<Output = Result<Vec<Value>, ClusterError>> + Send;
+}
+
 impl<C: Exclusive> Exclusive for &C {
     async fn create(&self, object: &Value) -> Result<bool, ClusterError> {
         (**self).create(object).await
