@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::{cluster_error, plan, Deployment, FlowError, State};
-use crate::cluster::Evidence;
+use crate::cluster::{ClusterError, Evidence};
 use crate::diff::{Change, FieldOp, Segment};
 use crate::engine::redact::{is_secret, Redactor};
 use crate::engine::{Action, Status};
@@ -56,25 +56,32 @@ fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value.get(field).and_then(Value::as_str).unwrap_or("")
 }
 
-/// `reason: message`, leaving out what is empty.
-fn why(value: &Value) -> String {
-    [text(value, "reason"), text(value, "message")]
+/// `reason: message`, leaving out what is empty. The message is free text that
+/// a program in the cluster wrote, and is left out unless `messages`.
+fn why(value: &Value, messages: bool) -> String {
+    let message = if messages { text(value, "message") } else { "" };
+    [text(value, "reason"), message]
         .into_iter()
         .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join(": ")
 }
 
-fn conditions(of: &str, object: &Value, redactor: &Redactor, facts: &mut Vec<String>) {
+fn conditions(of: &str, object: &Value, quote: &Quote, facts: &mut Vec<String>) {
     let all = object.pointer("/status/conditions");
     for c in all.and_then(Value::as_array).into_iter().flatten() {
-        let line = format!("{of}: {}={} {}", text(c, "type"), text(c, "status"), why(c));
-        facts.push(printable(redactor.clean(line.trim_end()).as_str()));
+        let line = format!(
+            "{of}: {}={} {}",
+            text(c, "type"),
+            text(c, "status"),
+            why(c, quote.messages)
+        );
+        facts.push(printable(quote.redactor.clean(line.trim_end()).as_str()));
     }
 }
 
 /// Why containers of a pod are not running.
-fn containers(pod: &Value, redactor: &Redactor, facts: &mut Vec<String>) {
+fn containers(pod: &Value, quote: &Quote, facts: &mut Vec<String>) {
     let name = pod["metadata"]["name"].as_str().unwrap_or("");
     let statuses = ["initContainerStatuses", "containerStatuses"]
         .iter()
@@ -95,19 +102,25 @@ fn containers(pod: &Value, redactor: &Redactor, facts: &mut Vec<String>) {
             let line = format!(
                 "pod {name}: container {} {state}, {restarts} restarts, {}",
                 text(container, "name"),
-                why(detail)
+                why(detail, quote.messages)
             );
-            facts.push(printable(&redactor.clean(&line)));
+            facts.push(printable(&quote.redactor.clean(&line)));
         }
     }
     // A pod that cannot be scheduled has no containers to report.
     if !found && pod["status"]["phase"] == "Pending" {
         let all = pod["status"]["conditions"].as_array();
         for c in all.into_iter().flatten().filter(|c| c["status"] == "False") {
-            let line = format!("pod {name}: pending, {}", why(c));
-            facts.push(printable(&redactor.clean(&line)));
+            let line = format!("pod {name}: pending, {}", why(c, quote.messages));
+            facts.push(printable(&quote.redactor.clean(&line)));
         }
     }
+}
+
+/// How cluster text is quoted.
+struct Quote {
+    redactor: Redactor,
+    messages: bool,
 }
 
 /// The names of those, other than this tool, that have set the field at
@@ -275,6 +288,17 @@ pub async fn explain_apply<C: Evidence>(
     cluster: &C,
     state: &State,
 ) -> Result<Explanation, FlowError> {
+    explain_latest(cluster, state, true).await
+}
+
+/// [`explain_apply`]. Without `messages` only what this tool words itself and
+/// the cluster's reason codes are included, for readers who should not get free
+/// text that may hold a secret the tool does not know.
+pub(crate) async fn explain_latest<C: Evidence>(
+    cluster: &C,
+    state: &State,
+    messages: bool,
+) -> Result<Explanation, FlowError> {
     let Some(record) = &state.record else {
         return Ok(Explanation {
             summary: vec!["no deployment of this application is recorded".into()],
@@ -293,7 +317,7 @@ pub async fn explain_apply<C: Evidence>(
         "the latest {what}, of commit {}, {status}",
         record.commit.as_str()
     )];
-    if let Some(error) = &record.error {
+    if let (true, Some(error)) = (messages, &record.error) {
         summary.push(printable(&format!("first error: {error}")));
     }
 
@@ -324,6 +348,8 @@ pub async fn explain_apply<C: Evidence>(
         read.push((object, result, live));
     }
 
+    let quote = Quote { redactor, messages };
+    let redactor = &quote.redactor;
     let mut not_attempted = 0;
     let mut findings = Vec::new();
     for (object, result, live) in read {
@@ -343,7 +369,10 @@ pub async fn explain_apply<C: Evidence>(
             continue;
         }
         let mut facts = Vec::new();
-        if let Some(message) = result.and_then(|r| r.message.as_ref()) {
+        if failed && !messages {
+            facts.push("recorded: it failed".into());
+        }
+        if let Some(message) = result.and_then(|r| r.message.as_ref()).filter(|_| messages) {
             facts.push(printable(&format!(
                 "recorded: {}",
                 redactor.about(&object, message)
@@ -355,17 +384,19 @@ pub async fn explain_apply<C: Evidence>(
             Some(live) => {
                 match health(live) {
                     Health::Healthy => facts.push("cluster: healthy now".into()),
-                    Health::Progressing(why) | Health::Failed(why) => facts.push(printable(
-                        &format!("cluster: not healthy now, {}", redactor.clean(&why)),
-                    )),
+                    Health::Progressing(why) | Health::Failed(why) if messages => {
+                        let why = redactor.clean(&why);
+                        facts.push(printable(&format!("cluster: not healthy now, {why}")))
+                    }
+                    _ => facts.push("cluster: not healthy now".into()),
                 }
-                conditions("condition", live, &redactor, &mut facts);
-                related(cluster, &object, live, &redactor, &mut facts).await;
+                conditions("condition", live, &quote, &mut facts);
+                related(cluster, &object, live, &quote, &mut facts).await;
             }
         }
         if !is_secret(&object) {
             let uid = live.as_ref().and_then(|l| l["metadata"]["uid"].as_str());
-            events(cluster, &object, uid, &redactor, &mut facts).await;
+            events(cluster, &object, uid, &quote, &mut facts).await;
         }
         findings.push(Finding {
             object: object.to_string(),
@@ -380,12 +411,20 @@ pub async fn explain_apply<C: Evidence>(
     Ok(Explanation { summary, findings })
 }
 
+fn unread(what: &str, error: &ClusterError, quote: &Quote) -> String {
+    if quote.messages {
+        printable(&format!("could not read {what}: {error}"))
+    } else {
+        format!("could not read {what}")
+    }
+}
+
 /// The pods of a workload, or the running instance of a virtual machine.
 async fn related<C: Evidence>(
     cluster: &C,
     object: &ObjectRef,
     live: &Value,
-    redactor: &Redactor,
+    quote: &Quote,
     facts: &mut Vec<String>,
 ) {
     if object.kind == "VirtualMachine" && object.api_version.starts_with("kubevirt.io/") {
@@ -395,12 +434,12 @@ async fn related<C: Evidence>(
         };
         match cluster.get(&instance).await {
             Ok(Some(found)) => {
-                conditions("instance", &found, redactor, facts);
+                conditions("instance", &found, quote, facts);
                 let uid = found["metadata"]["uid"].as_str();
-                events(cluster, &instance, uid, redactor, facts).await;
+                events(cluster, &instance, uid, quote, facts).await;
             }
             Ok(None) => facts.push("instance: none is running".into()),
-            Err(e) => facts.push(printable(&format!("could not read the instance: {e}"))),
+            Err(e) => facts.push(unread("the instance", &e, quote)),
         }
         return;
     }
@@ -419,12 +458,11 @@ async fn related<C: Evidence>(
     match cluster.pods(&object.namespace, &labels).await {
         Ok(pods) => {
             let mut lines = Vec::new();
-            pods.iter()
-                .for_each(|p| containers(p, redactor, &mut lines));
+            pods.iter().for_each(|p| containers(p, quote, &mut lines));
             lines.truncate(PODS);
             facts.extend(lines);
         }
-        Err(e) => facts.push(printable(&format!("could not read the pods: {e}"))),
+        Err(e) => facts.push(unread("the pods", &e, quote)),
     }
 }
 
@@ -433,12 +471,12 @@ async fn events<C: Evidence>(
     cluster: &C,
     object: &ObjectRef,
     uid: Option<&str>,
-    redactor: &Redactor,
+    quote: &Quote,
     facts: &mut Vec<String>,
 ) {
     let mut found = match cluster.events(object, uid).await {
         Ok(found) => found,
-        Err(e) => return facts.push(printable(&format!("could not read events: {e}"))),
+        Err(e) => return facts.push(unread("events", &e, quote)),
     };
     let when = |e: &Value| {
         ["lastTimestamp", "eventTime", "firstTimestamp"]
@@ -454,8 +492,8 @@ async fn events<C: Evidence>(
             "event: {} {} {}",
             when(&event),
             text(&event, "type"),
-            why(&event)
+            why(&event, quote.messages)
         );
-        facts.push(printable(&redactor.clean(&line)));
+        facts.push(printable(&quote.redactor.clean(&line)));
     }
 }

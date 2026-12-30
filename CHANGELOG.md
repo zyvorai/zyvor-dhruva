@@ -3,6 +3,10 @@
 ## Unreleased
 
 - `drift`: who changed what outside Git, and whether to adopt or revert it.
+- `zyvor-dhruva mcp`: a read-only Model Context Protocol server over standard
+  input and output, with no tool that approves or changes anything.
+- `advice`: context bundles that are labelled untrusted, size limited and
+  scrubbed, and a tripwire for instruction-like text.
 - `status`: the applied commit, the lock, a failed run and what differs.
 - `rollback`: an earlier successful commit as a new plan, approved by digest.
 - `remove`: delete an application's own objects, previewed, by UID. Namespaces

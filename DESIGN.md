@@ -29,7 +29,8 @@ Git fetch at a commit, rendering, planning with redaction and a digest, one flow
 that applies only the approved plan, risk flags with a named confirmation for
 data loss, deletion limited to the previewed objects by UID, a lock per
 application, the apply engine, health rules, status, rollback, removal,
-explanations from recorded and cluster evidence, a Kubernetes
+explanations from recorded and cluster evidence, a read-only MCP server, a
+Kubernetes
 adapter, a command line tool and the deploy Job manifest.
 
 ## Not built, in order
