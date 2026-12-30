@@ -10,6 +10,7 @@
 //! for a real API server, and `job` builds the Job a deployment runs in.
 
 pub mod cluster;
+pub mod depmap;
 pub mod diff;
 pub mod drift;
 pub mod engine;

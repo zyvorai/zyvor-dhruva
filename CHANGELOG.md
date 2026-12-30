@@ -3,6 +3,8 @@
 ## Unreleased
 
 - `drift`: who changed what outside Git, and whether to adopt or revert it.
+- `zyvor-dhruva map`: a dependency and impact map from owner and object
+  references in YAML or JSON files.
 - `flow`: apply only the plan that was approved; the digest also covers the live
   object's UID and generation. History is kept in a Secret.
 - The `zyvor-dhruva` command: `plan`, `apply` and `history`.

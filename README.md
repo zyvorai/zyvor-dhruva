@@ -95,6 +95,7 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `health` | Success only once the cluster has processed the change |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
 | `job` | The manifest of the Job a deployment runs in |
+| `depmap` | What depends on what, from owner and object references (`zyvor-dhruva map`) |
 
 ```rust
 use serde_json::json;
