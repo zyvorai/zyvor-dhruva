@@ -73,6 +73,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Say whether VMs are stopped on purpose or broken. Changes nothing.
+    VmHealth {
+        #[arg(required = true)]
+        names: Vec<String>,
+        #[arg(long, default_value = "default")]
+        namespace: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// List the deployments of an application.
     History {
         #[arg(long)]
@@ -346,6 +355,11 @@ async fn run(command: Command) -> Result<bool, Failure> {
             }
             Ok(true)
         }
+        Command::VmHealth {
+            names,
+            namespace,
+            json,
+        } => vm_health(&namespace, &names, json).await,
         Command::History {
             app,
             state_namespace,
@@ -359,6 +373,29 @@ async fn run(command: Command) -> Result<bool, Failure> {
             Ok(true)
         }
     }
+}
+
+/// `false` when a VM is missing or needs attention.
+async fn vm_health(namespace: &str, names: &[String], json: bool) -> Result<bool, Failure> {
+    let cluster = cluster().await?;
+    let mut fine = true;
+    for name in names {
+        let Some(found) = zyvor_dhruva::vm_health::inspect(&cluster, namespace, name).await? else {
+            eprintln!("{namespace}/{name}: no such VirtualMachine");
+            fine = false;
+            continue;
+        };
+        fine &= !found.verdict.needs_attention();
+        if json {
+            let mut out = found.to_json();
+            out["namespace"] = namespace.into();
+            out["name"] = name.as_str().into();
+            println!("{out}");
+        } else {
+            println!("{namespace}/{name}  {found}");
+        }
+    }
+    Ok(fine)
 }
 
 fn summary(preview: &Value) {

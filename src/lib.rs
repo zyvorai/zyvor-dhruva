@@ -25,6 +25,7 @@ pub mod render;
 pub mod revision;
 #[cfg(unix)]
 pub mod source;
+pub mod vm_health;
 
 pub use cluster::{Cluster, ClusterError, Exclusive};
 pub use diff::{diff, Change, FieldChange, FieldOp, Segment};
