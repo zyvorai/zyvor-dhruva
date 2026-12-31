@@ -197,6 +197,43 @@ impl<C: Cluster, S: Store, T: Clock> Engine<C, S, T> {
         self.sync_locked(request, cancel).await
     }
 
+    /// Deletes the objects in `tracked` that a preview showed, and applies
+    /// nothing. `commit` is the one last applied, for the record.
+    ///
+    /// Only `Options::previewed` is deleted, so it must be set. Each object is
+    /// read again first, and the same rules as pruning apply.
+    pub(crate) async fn remove(
+        &self,
+        app: &str,
+        commit: Revision,
+        tracked: Vec<Applied>,
+        mut options: Options,
+        cancel: &CancelToken,
+    ) -> Result<Record, SyncError> {
+        check_app(app)?;
+        if options.previewed.is_none() {
+            return Err(SyncError::Invalid("nothing was previewed".into()));
+        }
+        options.prune = true;
+        let _lock = self.lock(app)?;
+        let request = Request {
+            app,
+            commit: commit.clone(),
+            waves: &[],
+            options,
+        };
+        let last = Record {
+            app: app.to_string(),
+            commit,
+            status: Status::Succeeded,
+            error: None,
+            results: Vec::new(),
+            applied: tracked,
+        };
+        self.run(&request, Redactor::default(), Some(last), cancel)
+            .await
+    }
+
     async fn sync_locked(
         &self,
         request: Request<'_>,
@@ -228,7 +265,17 @@ impl<C: Cluster, S: Store, T: Clock> Engine<C, S, T> {
             ));
         }
 
-        let mut run = Run::new(&self.cluster, &self.clock, cancel, &request, redactor, last);
+        self.run(&request, redactor, last, cancel).await
+    }
+
+    async fn run(
+        &self,
+        request: &Request<'_>,
+        redactor: Redactor,
+        last: Option<Record>,
+        cancel: &CancelToken,
+    ) -> Result<Record, SyncError> {
+        let mut run = Run::new(&self.cluster, &self.clock, cancel, request, redactor, last);
         run.preflight().await;
         if run.ok() {
             // Written before the first change, so that a crash cannot lose

@@ -11,6 +11,7 @@ fn deploy(commit: &str, started: Option<u64>, finished: Option<u64>) -> Summary 
         commit: commit.repeat(40),
         status: "succeeded".into(),
         error: None,
+        rendered: None,
         started,
         finished,
     }

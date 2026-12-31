@@ -21,7 +21,7 @@ const CLOUD_INIT: &[&str] = &[
     "networkDataBase64",
 ];
 
-pub(super) fn is_secret(object: &ObjectRef) -> bool {
+pub(crate) fn is_secret(object: &ObjectRef) -> bool {
     object.api_version == "v1" && object.kind == "Secret"
 }
 
@@ -95,7 +95,7 @@ impl Redactor {
 
     /// A message about a Secret may quote it in a form that cannot be
     /// recognised, so it is dropped altogether.
-    pub(super) fn about(&self, object: &ObjectRef, message: &str) -> String {
+    pub(crate) fn about(&self, object: &ObjectRef, message: &str) -> String {
         if is_secret(object) {
             "the cluster reported an error; it is withheld because this is a Secret".into()
         } else {
