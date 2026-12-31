@@ -26,6 +26,8 @@
   restart. Read only.
 - `compare`: differences between two environments' rendered manifests, sorted
   into likely accidental, unclear and likely intended. Reads Git only.
+- `zyvor-dhruva upgrade`: removed and deprecated Kubernetes APIs, and schema
+  changes in `CustomResourceDefinition`s.
 - `flow`: apply only the plan that was approved; the digest also covers the live
   object's UID and generation. History is kept in a Secret.
 - The `zyvor-dhruva` command: `plan`, `apply` and `history`.

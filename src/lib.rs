@@ -33,6 +33,7 @@ pub mod revision;
 #[cfg(unix)]
 pub mod source;
 pub mod timeline;
+pub mod upgrade;
 pub mod vm_health;
 
 pub use cluster::{Cluster, ClusterError, Evidence, Exclusive};

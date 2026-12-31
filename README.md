@@ -217,6 +217,25 @@ rules, changes nothing, and exits with failure if a VM needs attention. It needs
 fields, `controllerrevisions` (group `apps`). The rules follow the KubeVirt 1.10
 source and have not been tried on a real KubeVirt cluster.
 
+## Before a Kubernetes upgrade
+
+```sh
+zyvor-dhruva upgrade --app shop --repo https://github.com/you/repo --kube-version 1.34 \
+  --against <earlier commit>   # or --live
+```
+
+It lists APIs in the manifests that are removed or deprecated in that release
+(from the [official guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/)),
+and custom resource versions their definition does not serve. With `--against`
+or `--live` it also lists what a newer `CustomResourceDefinition` takes away:
+versions, fields, or values it no longer accepts. It changes nothing, and exits
+with a failure on a breaking finding. `--live` needs `get` on
+`customresourcedefinitions`.
+
+It reads only the manifests: objects already in the cluster, API calls made by
+programs, Helm charts and CEL rules are not checked, so no findings is not proof
+that an upgrade is safe.
+
 ## Where it differs from a controller-based tool
 
 - One Job per deployment, so one noisy application cannot slow the others.
@@ -242,6 +261,8 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `noise` | Suggests reviewable rules for fields that differ on every plan |
 
 | `compare` | Differences between two environments, sorted into likely mistakes and likely intended |
+
+| `upgrade` | Removed and deprecated APIs and `CustomResourceDefinition` changes |
 | `health` | Success only once the cluster has processed the change |
 | `vm_health` | Whether a KubeVirt VM is stopped on purpose or broken, and why it needs a restart |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
