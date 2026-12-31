@@ -3,11 +3,38 @@
 ## Unreleased
 
 - `drift`: who changed what outside Git, and whether to adopt or revert it.
+- `zyvor-dhruva mcp`: a read-only Model Context Protocol server over standard
+  input and output, with no tool that approves or changes anything.
+- `advice`: context bundles that are labelled untrusted, size limited and
+  scrubbed, and a tripwire for instruction-like text.
+- `status`: the applied commit, the lock, a failed run and what differs.
+- `rollback`: an earlier successful commit as a new plan, approved by digest.
+- `remove`: delete an application's own objects, previewed, by UID. Namespaces
+  and definitions are never deleted.
+- `explain`: why a plan or the last apply looks as it does, from recorded and
+  cluster evidence. No AI.
+- The history also records what each applied commit rendered to. `Summary` has a
+  `rendered` field, and there is a `removed` status and a `Container` keep
+  reason.
+- The `timeline` command: deployments beside Kubernetes events, correlated by
+  time only. History now keeps when each deployment started and finished.
+- `zyvor-dhruva map`: a dependency and impact map from owner and object
+  references in YAML or JSON files.
+- `noise` suggests rules, with test cases, for fields that differ on every plan;
+  `noise-check` runs them.
+- `vm-health`: whether a VM is stopped on purpose or broken, and why it needs a
+  restart. Read only.
+- `compare`: differences between two environments' rendered manifests, sorted
+  into likely accidental, unclear and likely intended. Reads Git only.
+- `zyvor-dhruva upgrade`: removed and deprecated Kubernetes APIs, and schema
+  changes in `CustomResourceDefinition`s.
 - `zyvor-dhruva audit`: audits the manifests of one commit and drafts
   `ValidatingAdmissionPolicy` objects that only audit.
 - `flow`: apply only the plan that was approved; the digest also covers the live
   object's UID and generation. History is kept in a Secret.
 - The `zyvor-dhruva` command: `plan`, `apply` and `history`.
+- `zyvor-dhruva summarize`: the plan in plain words, worked out by fixed rules,
+  always followed by the exact changes and every deletion.
 - Application names that could share one history are refused.
 - A Lease locks an application while it is applied, across machines.
 - The RBAC example grants the Secret access that history needs.
