@@ -22,6 +22,7 @@ zyvor-dhruva plan  --app shop --repo https://github.com/you/repo --ref main --pa
 zyvor-dhruva apply --app shop --repo https://github.com/you/repo --path deploy \
   --commit <commit from the plan> --approve <digest from the plan>
 zyvor-dhruva history --app shop
+zyvor-dhruva timeline --app shop
 ```
 
 `plan` changes nothing. `apply` plans again and refuses unless the result has the
@@ -35,8 +36,8 @@ in a Secret (`--state-namespace`), and keeps the digest key in
   `--force-conflicts`.
 - `--kustomize /path/to/kustomize` renders with Kustomize.
 - An application name is up to 63 lowercase letters, digits and hyphens.
-- A commit with no manifests is refused, so the command cannot yet remove a
-  whole application.
+- A commit with no manifests is refused by `apply`. To delete an application,
+  use `remove`.
 - While an apply runs it holds a Lease, so a second apply of the same
   application is refused. If a run was killed, add `--resume`, only once you
   know it is dead. The lock covers runs that share a `--state-namespace`.
@@ -53,6 +54,106 @@ who `managedFields` says wrote them, whether Git changed them too, and suggests
 leaves in place. It changes nothing, ignores no field for you and shows no live
 value. A manager name is chosen by the client and is not an identity; the audit
 log is not read.
+
+`timeline` lists deployments beside the warning events of the application's
+objects (`--all` for every event, `--json` for tools). It changes nothing and
+needs `list` on `events` in those namespaces. An event shown with a deployment
+began during it or within `--window` seconds after: **correlation by time, not
+cause**. Kubernetes keeps events only briefly, one hour by default.
+
+## After an apply
+
+```sh
+zyvor-dhruva status  --app shop
+zyvor-dhruva rollback --app shop --repo https://github.com/you/repo --path deploy
+zyvor-dhruva remove  --app shop
+zyvor-dhruva explain apply --app shop
+zyvor-dhruva explain plan --app shop --repo https://github.com/you/repo --path deploy
+```
+
+`status` and `explain` only read. Give them the same `--state-namespace` as
+`apply`.
+
+**`status`** shows the commit last applied, the latest run and its error, who
+holds the lock, and each tracked object: in sync, differs (field names only),
+missing, or no longer marked as this application's. It compares the cluster with
+what was recorded, not with Git; `plan` does that. After a failed apply the
+record includes what that run tried to apply.
+
+**`rollback`** goes back to a commit that the history shows as successfully
+applied: the previous one, or `--commit`. It is a new plan against the cluster
+as it is now, with the same risks and data-loss flags, and needs `--approve`
+with its digest (and `--commit`). Pass the same `--path`, `--namespace` and
+kustomize binary as before: a commit that renders differently from what was
+applied is refused. The history keeps 20 runs.
+
+It does **not** revert data in volumes, disks and databases, anything outside
+the manifests (made by hand, by controllers or by Jobs), objects kept by their
+prune rule, or fields Git does not set.
+
+**`remove`** previews and, with `--approve`, deletes the objects the history
+tracks for an application. Git is not read.
+
+- Only objects still marked as this application's are deleted, only those
+  listed, and by UID: one replaced after the preview is left alone.
+- The prune rules apply: disks, volumes, VMs and claims stay unless their
+  `dhruva.zyvor.dev/prune` annotation says `allow`, and then each is named with
+  `--accept-data-loss`.
+- Namespaces and definitions are never deleted, as that would delete objects
+  that are not the application's. Delete them by hand after looking inside.
+- Success means the cluster accepted each deletion. Finalizers may still run.
+- What stays remains tracked, so it can be removed later.
+
+**`explain`** quotes evidence, with no AI: what the tool recorded, and the
+cluster's conditions, events, pod states and field managers. For a plan it says
+whether a field changed in Git or outside it, and who else set it. Known Secret
+values are replaced, but messages are written by programs in the cluster and may
+hold other sensitive text. A refusal before anything ran, such as a wrong
+digest, is not recorded.
+
+## For agents: an MCP server
+
+`zyvor-dhruva mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io)
+so that an assistant can read your deployments. It calls no model.
+
+```json
+{"apps": [{"app": "shop", "repo": "https://github.com/you/repo", "path": "deploy"}]}
+```
+
+```sh
+zyvor-dhruva mcp --config /absolute/path/apps.json
+```
+
+Each application takes `app`, `repo`, `ref`, `path`, `namespace`,
+`allowNamespace`, `allowKind`, `allowClusterKind`, `stateNamespace` and
+`kustomize`. Tools: `list_apps`, `app_status`, `app_history`, `plan`,
+`explain_plan` and `explain_apply`.
+
+**Who the caller is.** The protocol runs over standard input and output; there
+is no network listener. Whoever starts the process is the caller, and it reads
+the cluster with that person's kubeconfig. Give it one that can only read what
+these applications need; reading history means reading its Secret. Like the
+other commands it passes Git no credentials, so the repository must be readable
+without them.
+
+**What it cannot do.** There is no tool to approve, apply, roll back or remove,
+the code holds the cluster read-only, it never reads the digest key and it shows
+no digest. A person runs `plan` to get one. An agent that can also run shell
+commands as you is not limited by any of this.
+
+**What leaves.** Each answer is labelled untrusted, limited in size and says if
+something was left out. It has names, field paths, actions, risks and the
+cluster's reason codes, never values of manifests or live objects. Each call is
+logged to standard error. Whatever the assistant's model receives goes wherever
+that model runs.
+
+`--cluster-messages` adds the free text of errors, conditions and events. It is
+off by default because such text can hold secrets the tool does not know. With
+it, known Secret values are replaced and text that looks like a credential is
+withheld, which cannot catch every secret.
+
+Text that reads like an instruction to a model, or holds invisible characters,
+is flagged. The flag is advice; it is not what keeps a model harmless.
 
 ## What the preview warns about
 
@@ -105,12 +206,17 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `render` | Plain YAML or Kustomize, with remote bases, Helm and plugins refused; a policy for allowed kinds and namespaces |
 | `plan` | Plans a whole set in waves, with a preview that leaves out Secret values and cloud-init data, and a digest |
 | `diff`, `prune` | Three-way diff with drift; keeps anything that holds data unless it says otherwise |
-| `flow` | Joins the parts and applies only the approved plan |
+| `flow` | Joins the parts and applies only the approved plan; status, rollback, removal and explanations |
 | `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
+| `advice`, `mcp` | Redacted, limited, untrusted context for agents, and a read-only MCP server |
+
 | `noise` | Suggests reviewable rules for fields that differ on every plan |
 | `health` | Success only once the cluster has processed the change |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
 | `job` | The manifest of the Job a deployment runs in |
+| `timeline` | Deployments and Kubernetes events in order of time |
+
+| `depmap` | What depends on what, from owner and object references (`zyvor-dhruva map`) |
 
 ```rust
 use serde_json::json;
@@ -142,7 +248,8 @@ The `kube` feature needs Rust 1.95 or later, and the final program chooses the
 
 [DESIGN.md](DESIGN.md) describes the whole engine and what is left to build.
 [docs/ai-roadmap.md](docs/ai-roadmap.md) lists planned AI and agent features.
-[docs/rbac.yaml](docs/rbac.yaml) is an example of the permissions a Job needs.
+[docs/rbac.yaml](docs/rbac.yaml) is an example of the permissions a Job needs,
+and of what `explain` reads besides.
 
 ## Security, contributing, licence
 

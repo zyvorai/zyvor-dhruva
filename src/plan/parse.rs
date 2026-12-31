@@ -105,6 +105,11 @@ struct Found {
 }
 
 impl Manifests {
+    /// Objects taken from a recorded set, which was checked when it was made.
+    pub(crate) fn recorded(objects: Vec<Value>) -> Self {
+        Self(objects)
+    }
+
     /// Each source is one multi-document YAML file. Sources and documents are
     /// counted from 1 in errors.
     pub fn parse(sources: &[&str], options: &PlanOptions) -> Result<Self, PlanError> {
