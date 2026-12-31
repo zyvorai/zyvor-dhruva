@@ -173,6 +173,26 @@ It reads Git only, never a cluster. The verdicts come from fixed rules and can b
 wrong. Secret values are never shown, and other values only for a few fields such
 as replicas, sizes, ports and images.
 
+## Audit a repository
+
+```sh
+zyvor-dhruva audit --repo https://github.com/you/repo --ref main --path deploy
+zyvor-dhruva audit --repo https://github.com/you/repo --path deploy --policies > audit.yaml
+```
+
+`audit` reads one commit and needs no cluster. It reports risky pod settings,
+credentials written in Git, wide RBAC and data that may be pruned, by name and
+never by value. A report with no findings is not proof that a repository is safe,
+and credentials are recognised only by the name of their key.
+
+`--policies` drafts `ValidatingAdmissionPolicy` objects (Kubernetes 1.30 or
+later) for the namespaces where the repository runs workloads. They only audit
+and cannot refuse a request. Results are in the API server's audit log, if one is
+configured, and in its admission metrics. Review a draft and commit it yourself;
+`apply` accepts it only with `--allow-cluster-kind` for both kinds. Give each
+repository its own `--policy-prefix`. The drafts have not yet been tried on a
+real cluster.
+
 ## What the preview warns about
 
 `plan` lists risks: data loss, downtime, added privileges and deletions. They are
@@ -250,6 +270,7 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 
 | Module | Does |
 |---|---|
+| `audit` | Audits one commit and drafts audit-only policies |
 | `source` | Resolves a branch or tag to a commit and fetches exactly that, treating the repository as hostile |
 | `render` | Plain YAML or Kustomize, with remote bases, Helm and plugins refused; a policy for allowed kinds and namespaces |
 | `plan` | Plans a whole set in waves, with a preview that leaves out Secret values and cloud-init data, and a digest |

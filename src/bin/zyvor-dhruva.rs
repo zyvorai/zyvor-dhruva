@@ -170,6 +170,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    Audit(zyvor_dhruva::audit::cli::Args),
     /// List the deployments of an application.
     History {
         #[command(flatten)]
@@ -701,6 +702,10 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 println!("{report}");
             }
             Ok(!report.is_breaking())
+        }
+        Command::Audit(args) => {
+            args.run()?;
+            Ok(true)
         }
         Command::History { state } => {
             let cluster = cluster().await?;
