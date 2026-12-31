@@ -21,7 +21,7 @@ const CLOUD_INIT: &[&str] = &[
     "networkDataBase64",
 ];
 
-pub(super) fn is_secret(object: &ObjectRef) -> bool {
+pub(crate) fn is_secret(object: &ObjectRef) -> bool {
     object.api_version == "v1" && object.kind == "Secret"
 }
 

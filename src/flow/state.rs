@@ -4,6 +4,8 @@
 //! History kept in the cluster, in one Secret per application: the last applied
 //! set can hold Secret values, so it needs a Secret's protection.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use base64::Engine as _;
 use serde_json::{json, Value};
 
@@ -23,7 +25,17 @@ pub struct Summary {
     pub commit: String,
     pub status: String,
     pub error: Option<String>,
+    /// Of a successful apply: identifies the objects that commit rendered to.
+    pub rendered: Option<String>,
+    /// Unix seconds, by the clock of the machine that applied. `None` in
+    /// history written before times were kept, and `started` also when the run
+    /// ended before its first change.
+    pub started: Option<u64>,
+    pub finished: Option<u64>,
 }
+
+/// The status of a successful removal in the history.
+pub(super) const REMOVED: &str = "removed";
 
 #[derive(Debug, Clone, Default)]
 pub struct State {
@@ -33,6 +45,19 @@ pub struct State {
     pub last: Vec<Value>,
     /// Newest last.
     pub history: Vec<Summary>,
+}
+
+impl State {
+    /// The commit of the last successful apply, unless the application has
+    /// been removed since.
+    pub fn applied_commit(&self) -> Option<&str> {
+        self.history
+            .iter()
+            .rev()
+            .find(|s| s.status == "succeeded" || s.status == REMOVED)
+            .filter(|s| s.status == "succeeded")
+            .map(|s| s.commit.as_str())
+    }
 }
 
 /// An application name is used as a label value and in a Secret name, so only
@@ -140,9 +165,32 @@ impl<'a, C: Cluster> History<'a, C> {
     }
 
     /// After success the tracked set is exactly what the plan recorded.
-    pub(super) async fn settle(&self, app: &str, last: &[Value]) -> Result<(), ClusterError> {
+    pub(super) async fn settle(
+        &self,
+        app: &str,
+        last: &[Value],
+        rendered: String,
+    ) -> Result<(), ClusterError> {
         let mut state = self.load(app).await?;
         state.last = last.to_vec();
+        if let Some(entry) = state.history.last_mut() {
+            entry.rendered = Some(rendered);
+        }
+        self.save(app, &state).await
+    }
+
+    /// After a removal only what stayed is tracked, and the history says that
+    /// this was not an apply.
+    pub(super) async fn settle_removal(
+        &self,
+        app: &str,
+        last: Vec<Value>,
+    ) -> Result<(), ClusterError> {
+        let mut state = self.load(app).await?;
+        state.last = last;
+        if let Some(entry) = state.history.last_mut() {
+            entry.status = REMOVED.to_string();
+        }
         self.save(app, &state).await
     }
 
@@ -167,13 +215,28 @@ impl<C: Cluster> Store for Records<'_, '_, C> {
             .record
             .as_ref()
             .is_some_and(|r| r.status == Status::Running);
-        if running {
-            state.history.pop();
-        }
+        let commit = record.commit.as_str();
+        let earlier = running
+            .then(|| state.history.pop())
+            .flatten()
+            .filter(|s| s.commit == commit)
+            .and_then(|s| s.started);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_secs());
+        let (started, finished) = if record.status == Status::Running {
+            (now, None)
+        } else {
+            (earlier, now)
+        };
         state.history.push(Summary {
-            commit: record.commit.as_str().to_string(),
+            commit: commit.to_string(),
             status: status_name(record.status).to_string(),
             error: record.error.clone(),
+            rendered: None,
+            started,
+            finished,
         });
         let extra = state.history.len().saturating_sub(KEPT_SUMMARIES);
         state.history.drain(..extra);
@@ -246,7 +309,7 @@ fn encode(app: &str, state: &State) -> Value {
     let history: Vec<Value> = state
         .history
         .iter()
-        .map(|s| json!([s.commit, s.status, s.error]))
+        .map(|s| json!([s.commit, s.status, s.error, s.rendered, s.started, s.finished]))
         .collect();
     json!({"version": 1, "app": app, "record": record, "last": state.last, "history": history})
 }
@@ -304,6 +367,9 @@ fn decode(v: &Value) -> Option<State> {
                 commit: text(&s[0])?,
                 status: text(&s[1])?,
                 error: text(&s[2]),
+                rendered: text(&s[3]),
+                started: s[4].as_u64(),
+                finished: s[5].as_u64(),
             })
         })
         .collect::<Option<Vec<_>>>()?;

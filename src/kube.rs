@@ -11,14 +11,16 @@ use std::collections::HashMap;
 use std::error::Error as _;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use ::kube::api::{DeleteParams, DynamicObject, Patch, PatchParams, PostParams, Preconditions};
+use ::kube::api::{
+    DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams, Preconditions,
+};
 use ::kube::core::{ApiResource, GroupVersionKind, Request};
 use ::kube::discovery::{self, Scope};
 use ::kube::{Client, Resource};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 
-use crate::cluster::{Cluster, ClusterError, Exclusive};
+use crate::cluster::{Cluster, ClusterError, Evidence, Exclusive};
 use crate::object::ObjectRef;
 
 /// The server-side apply field manager of this engine.
@@ -192,6 +194,82 @@ impl Cluster for KubeCluster {
             Err(e) if missing(&e) => Ok(()),
             Err(e) => Err(failure(e)),
         }
+    }
+}
+
+/// Enough to explain a failure without reading a whole namespace.
+const LISTED: u32 = 200;
+
+impl KubeCluster {
+    /// The items of a core `v1` collection in one namespace.
+    async fn list(
+        &self,
+        namespace: &str,
+        plural: &str,
+        params: ListParams,
+    ) -> Result<Vec<Value>, ClusterError> {
+        check_segment("namespace", namespace)?;
+        let request = Request::new(format!("/api/v1/namespaces/{namespace}/{plural}"))
+            .list(&params.limit(LISTED))
+            .map_err(text)?;
+        let body = self.client.request_text(request).await.map_err(failure)?;
+        match parse(&body)?["items"].take() {
+            Value::Array(items) => Ok(items),
+            _ => Ok(Vec::new()),
+        }
+    }
+}
+
+impl Evidence for KubeCluster {
+    async fn events(
+        &self,
+        object: &ObjectRef,
+        uid: Option<&str>,
+    ) -> Result<Vec<Value>, ClusterError> {
+        check_segment("name", &object.name)?;
+        check_segment("kind", &object.kind)?;
+        // Neither may add a term to the selector.
+        if [&object.name, &object.kind]
+            .iter()
+            .any(|s| s.contains([',', '=', '!']))
+        {
+            return Err(ClusterError(format!("{object}: invalid name")));
+        }
+        // Events about objects outside any namespace are kept in `default`.
+        let namespace = match object.namespace.as_str() {
+            "" => "default",
+            namespace => namespace,
+        };
+        let mut fields = format!(
+            "involvedObject.name={},involvedObject.kind={}",
+            object.name, object.kind
+        );
+        if let Some(uid) = uid {
+            check_segment("uid", uid)?;
+            fields = format!("{fields},involvedObject.uid={uid}");
+        }
+        self.list(namespace, "events", ListParams::default().fields(&fields))
+            .await
+    }
+
+    async fn pods(
+        &self,
+        namespace: &str,
+        labels: &[(String, String)],
+    ) -> Result<Vec<Value>, ClusterError> {
+        let mut selector = Vec::new();
+        for (name, value) in labels {
+            // Neither may add a term to the selector.
+            if name.contains([',', '=', '!']) || value.contains([',', '=', '!']) {
+                return Err(ClusterError(format!("invalid label {name:?}")));
+            }
+            selector.push(format!("{name}={value}"));
+        }
+        if selector.is_empty() {
+            return Ok(Vec::new());
+        }
+        let params = ListParams::default().labels(&selector.join(","));
+        self.list(namespace, "pods", params).await
     }
 }
 
