@@ -22,6 +22,7 @@ pub mod job;
 pub mod kube;
 pub mod mcp;
 pub mod object;
+pub mod plain;
 pub mod plan;
 pub mod prune;
 pub mod render;

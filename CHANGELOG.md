@@ -21,6 +21,8 @@
 - `flow`: apply only the plan that was approved; the digest also covers the live
   object's UID and generation. History is kept in a Secret.
 - The `zyvor-dhruva` command: `plan`, `apply` and `history`.
+- `zyvor-dhruva summarize`: the plan in plain words, worked out by fixed rules,
+  always followed by the exact changes and every deletion.
 - Application names that could share one history are refused.
 - A Lease locks an application while it is applied, across machines.
 - The RBAC example grants the Secret access that history needs.
