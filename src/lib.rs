@@ -11,6 +11,7 @@
 
 pub mod advice;
 pub mod cluster;
+pub mod depmap;
 pub mod diff;
 pub mod doctor;
 pub mod drift;

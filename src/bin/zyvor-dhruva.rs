@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
+use zyvor_dhruva::depmap;
 use zyvor_dhruva::doctor;
 use zyvor_dhruva::engine::{CancelToken, Clock, Options, Record, Status};
 use zyvor_dhruva::flow::{self, Approval, Deployment, Explanation, History, ObjectState, Removal};
@@ -122,6 +123,8 @@ enum Command {
         #[command(flatten)]
         target: Target,
     },
+    /// Show what depends on what, from files. Reads no cluster.
+    Map(depmap::Args),
     /// List the deployments of an application.
     History {
         #[command(flatten)]
@@ -549,6 +552,10 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             let plan = flow::plan(&cluster, &deployment, &state).await?;
             print!("{}", zyvor_dhruva::plain::describe(&plan, &key));
+            Ok(true)
+        }
+        Command::Map(args) => {
+            print!("{}", depmap::run(&args)?);
             Ok(true)
         }
         Command::History { state } => {

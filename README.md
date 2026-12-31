@@ -199,6 +199,8 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `job` | The manifest of the Job a deployment runs in |
 | `timeline` | Deployments and Kubernetes events in order of time |
 
+| `depmap` | What depends on what, from owner and object references (`zyvor-dhruva map`) |
+
 ```rust
 use serde_json::json;
 use zyvor_dhruva::{diff, Change};
