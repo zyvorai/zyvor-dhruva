@@ -101,7 +101,7 @@ impl<'a, C: Cluster> History<'a, C> {
     }
 
     /// The Lease that locks an application.
-    pub(super) fn lease(&self, app: &str) -> Result<ObjectRef, ClusterError> {
+    pub(crate) fn lease(&self, app: &str) -> Result<ObjectRef, ClusterError> {
         check_name(app)?;
         Ok(ObjectRef {
             api_version: "coordination.k8s.io/v1".into(),

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
+use zyvor_dhruva::doctor;
 use zyvor_dhruva::engine::{CancelToken, Clock, Options, Record, Status};
 use zyvor_dhruva::flow::{self, Approval, Deployment, Explanation, History, ObjectState, Removal};
 use zyvor_dhruva::health::Health;
@@ -132,6 +133,20 @@ enum Command {
         /// Show normal events too, not only warnings.
         #[arg(long)]
         all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Explain why a deployment or deletion is stuck. Changes nothing.
+    Doctor {
+        #[arg(long)]
+        app: String,
+        #[arg(long, default_value = "default")]
+        state_namespace: String,
+        /// Also examine this object, as "apiVersion Kind [namespace/]name".
+        /// Give it once for each.
+        #[arg(long, value_name = "OBJECT")]
+        object: Vec<String>,
+        /// Print the report as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -548,6 +563,29 @@ async fn run(command: Command) -> Result<bool, Failure> {
             }
             Ok(true)
         }
+        Command::Doctor {
+            app,
+            state_namespace,
+            object,
+            json,
+        } => {
+            let extra = object
+                .iter()
+                .map(|text| {
+                    doctor::parse_object(text)
+                        .ok_or("--object is \"apiVersion Kind [namespace/]name\"")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let cluster = cluster().await?;
+            let history = History::new(&cluster, state_namespace);
+            let report = doctor::examine(&cluster, &history, &app, &extra).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+            } else {
+                diagnosis(&report);
+            }
+            Ok(report.clear() && (report.known || !extra.is_empty()))
+        }
     }
 }
 
@@ -866,6 +904,32 @@ fn risks(preview: &Value) {
             text(&risk["reason"])
         );
     }
+}
+
+fn diagnosis(report: &doctor::Report) {
+    if !report.known {
+        println!("no history for this application in this state namespace");
+    }
+    for finding in &report.findings {
+        println!(
+            "{:<9}{}: {}",
+            finding.severity.name(),
+            finding.subject,
+            finding.cause
+        );
+        for quote in &finding.quoted {
+            println!("         {}: {:?}", quote.field, quote.text);
+        }
+        println!("         next: {}", finding.next);
+    }
+    for (object, why) in &report.unchecked {
+        println!("unknown  {object}: could not be read: {why:?}");
+    }
+    println!(
+        "{} objects examined, {} findings",
+        report.examined,
+        report.findings.len()
+    );
 }
 
 fn summary(preview: &Value) {

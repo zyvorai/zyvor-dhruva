@@ -12,6 +12,7 @@
 pub mod advice;
 pub mod cluster;
 pub mod diff;
+pub mod doctor;
 pub mod drift;
 pub mod engine;
 pub mod flow;
