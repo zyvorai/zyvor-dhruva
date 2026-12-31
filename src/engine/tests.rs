@@ -590,3 +590,52 @@ async fn pruning_deletes_only_what_was_previewed() {
     assert!(engine.cluster().has("ConfigMap/apps/c"));
     assert!(engine.cluster().has("ConfigMap/apps/d"));
 }
+
+#[tokio::test]
+async fn removing_deletes_only_what_was_previewed() {
+    let engine = engine();
+    let fake = engine.cluster().clone();
+    let tracked: Vec<Applied> = ["same", "replaced", "unseen", "theirs"]
+        .iter()
+        .map(|name| {
+            let mut live = config(name);
+            let owner = if *name == "theirs" { "other" } else { "shop" };
+            live["metadata"]["labels"] = json!({ APP_KEY: owner });
+            live["metadata"]["uid"] = json!(format!("uid-{name}"));
+            fake.put(live);
+            Applied {
+                object: ObjectRef::of(&config(name)).unwrap(),
+                wave: 0,
+                orphan: true,
+            }
+        })
+        .collect();
+    let previewed =
+        |name: &str, uid: &str| (ObjectRef::of(&config(name)).unwrap(), Some(uid.to_string()));
+
+    let none = engine
+        .remove(
+            "shop",
+            commit(1),
+            tracked.clone(),
+            Options::default(),
+            &CancelToken::new(),
+        )
+        .await;
+    assert!(matches!(none, Err(SyncError::Invalid(_))));
+    assert!(fake.log().is_empty());
+
+    let options = Options {
+        previewed: Some(vec![
+            previewed("same", "uid-same"),
+            previewed("replaced", "uid-before"),
+            previewed("theirs", "uid-theirs"),
+        ]),
+        ..Options::default()
+    };
+    engine
+        .remove("shop", commit(1), tracked, options, &CancelToken::new())
+        .await
+        .unwrap();
+    assert_eq!(fake.log(), ["delete ConfigMap/apps/same"]);
+}

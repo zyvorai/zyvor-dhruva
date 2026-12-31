@@ -9,8 +9,11 @@
 //! deployment over a [`Cluster`] you supply. The `kube` feature adds a `Cluster`
 //! for a real API server, and `job` builds the Job a deployment runs in.
 
+pub mod advice;
 pub mod cluster;
+pub mod depmap;
 pub mod diff;
+pub mod doctor;
 pub mod drift;
 pub mod engine;
 pub mod flow;
@@ -18,16 +21,20 @@ pub mod health;
 pub mod job;
 #[cfg(feature = "kube")]
 pub mod kube;
+pub mod mcp;
+pub mod noise;
 pub mod object;
+pub mod plain;
 pub mod plan;
 pub mod prune;
 pub mod render;
 pub mod revision;
 #[cfg(unix)]
 pub mod source;
+pub mod timeline;
 pub mod vm_health;
 
-pub use cluster::{Cluster, ClusterError, Exclusive};
+pub use cluster::{Cluster, ClusterError, Evidence, Exclusive};
 pub use diff::{diff, Change, FieldChange, FieldOp, Segment};
 pub use engine::{Engine, Options, Request, SyncError};
 pub use health::{health, Health};

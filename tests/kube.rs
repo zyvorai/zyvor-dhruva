@@ -11,7 +11,7 @@ use http_body_util::BodyExt;
 use kube::client::Body;
 use serde_json::{json, Value};
 use zyvor_dhruva::kube::KubeCluster;
-use zyvor_dhruva::{Cluster, Exclusive, ObjectRef};
+use zyvor_dhruva::{Cluster, Evidence, Exclusive, ObjectRef};
 
 #[derive(Debug)]
 struct Seen {
@@ -272,4 +272,33 @@ async fn exclusive_writes_report_who_lost() {
         .map(|s| s.method.clone())
         .collect();
     assert_eq!(methods, ["POST", "PUT"]);
+}
+
+#[tokio::test]
+async fn explain_reads_events_and_pods_of_one_namespace() {
+    let (cluster, log) = fake(|_| (200, json!({"items": [{"reason": "x"}]})));
+    let object = reference("ConfigMap", "ns", "a");
+    assert_eq!(cluster.events(&object, Some("u-1")).await.unwrap().len(), 1);
+    let seen = last(&log);
+    assert_eq!(seen.method, "GET");
+    assert!(seen.uri.starts_with("/api/v1/namespaces/ns/events?"));
+    assert!(
+        seen.uri.contains("involvedObject.uid%3Du-1"),
+        "{}",
+        seen.uri
+    );
+
+    let labels = [("app".to_string(), "web".to_string())];
+    cluster.pods("ns", &labels).await.unwrap();
+    let seen = last(&log);
+    assert!(seen.uri.starts_with("/api/v1/namespaces/ns/pods?"));
+    assert!(seen.uri.contains("labelSelector=app%3Dweb"), "{}", seen.uri);
+
+    // Neither a path nor a further selector term can be slipped in.
+    assert!(cluster.pods("ns/x", &labels).await.is_err());
+    let odd = [("app".to_string(), "web,x=y".to_string())];
+    assert!(cluster.pods("ns", &odd).await.is_err());
+    let odd = reference("ConfigMap", "ns", "a,b=c");
+    assert!(cluster.events(&odd, None).await.is_err());
+    assert!(log.lock().unwrap().is_empty());
 }
