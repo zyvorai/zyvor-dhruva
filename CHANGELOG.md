@@ -24,6 +24,8 @@
   `noise-check` runs them.
 - `vm-health`: whether a VM is stopped on purpose or broken, and why it needs a
   restart. Read only.
+- `compare`: differences between two environments' rendered manifests, sorted
+  into likely accidental, unclear and likely intended. Reads Git only.
 - `flow`: apply only the plan that was approved; the digest also covers the live
   object's UID and generation. History is kept in a Secret.
 - The `zyvor-dhruva` command: `plan`, `apply` and `history`.

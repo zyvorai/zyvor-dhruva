@@ -157,6 +157,22 @@ withheld, which cannot catch every secret.
 Text that reads like an instruction to a model, or holds invisible characters,
 is flagged. The flag is advice; it is not what keeps a model harmless.
 
+## Compare two environments
+
+```sh
+zyvor-dhruva compare --repo https://github.com/you/repo --path overlays/staging \
+  --to-path overlays/prod --kustomize /path/to/kustomize
+```
+
+Lists the differences between two rendered environments as likely accidental,
+unclear or likely intended, each with its reason. Use `--to-ref` for a branch per
+environment, `--env` and `--to-env` if an environment calls itself something
+other than its directory or branch, and `--json` for a program.
+
+It reads Git only, never a cluster. The verdicts come from fixed rules and can be
+wrong. Secret values are never shown, and other values only for a few fields such
+as replicas, sizes, ports and images.
+
 ## What the preview warns about
 
 `plan` lists risks: data loss, downtime, added privileges and deletions. They are
@@ -224,6 +240,8 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `advice`, `mcp` | Redacted, limited, untrusted context for agents, and a read-only MCP server |
 
 | `noise` | Suggests reviewable rules for fields that differ on every plan |
+
+| `compare` | Differences between two environments, sorted into likely mistakes and likely intended |
 | `health` | Success only once the cluster has processed the change |
 | `vm_health` | Whether a KubeVirt VM is stopped on purpose or broken, and why it needs a restart |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |

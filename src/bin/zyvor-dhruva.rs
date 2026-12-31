@@ -151,6 +151,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Compare two environments' manifests. Reads Git only.
+    Compare(Box<zyvor_dhruva::compare::cli::CompareArgs>),
     /// List the deployments of an application.
     History {
         #[command(flatten)]
@@ -627,6 +629,10 @@ async fn run(command: Command) -> Result<bool, Failure> {
             namespace,
             json,
         } => vm_health(&namespace, &names, json).await,
+        Command::Compare(args) => {
+            zyvor_dhruva::compare::cli::run(&args)?;
+            Ok(true)
+        }
         Command::History { state } => {
             let cluster = cluster().await?;
             let state = History::new(&cluster, state.state_namespace)
