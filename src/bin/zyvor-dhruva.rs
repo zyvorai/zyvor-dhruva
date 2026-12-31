@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 //! Deploy a Git commit: `plan`, review, then `apply --approve <digest>`.
+//! `rollback` and `remove` are approved the same way; `status` and `explain`
+//! only read.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -10,12 +12,18 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
-use zyvor_dhruva::engine::{CancelToken, Clock, Options, Status};
-use zyvor_dhruva::flow::{self, Approval, Deployment, History};
+use zyvor_dhruva::depmap;
+use zyvor_dhruva::doctor;
+use zyvor_dhruva::engine::{CancelToken, Clock, Options, Record, Status};
+use zyvor_dhruva::flow::{self, Approval, Deployment, Explanation, History, ObjectState, Removal};
+use zyvor_dhruva::health::Health;
 use zyvor_dhruva::kube::KubeCluster;
+use zyvor_dhruva::mcp;
+use zyvor_dhruva::noise;
 use zyvor_dhruva::plan::{DigestKey, Manifests, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
 use zyvor_dhruva::source;
+use zyvor_dhruva::timeline::{self, KubeEvents};
 use zyvor_dhruva::upgrade::{self, Release};
 use zyvor_dhruva::{Cluster, ObjectRef, Revision};
 
@@ -29,6 +37,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Command {
     /// Show what applying a commit would do, and its digest.
     Plan {
@@ -44,24 +53,39 @@ enum Command {
         target: Target,
         #[arg(long)]
         approve: String,
-        /// Seconds allowed for each wave to become healthy.
+        #[command(flatten)]
+        run: Run,
+    },
+    /// Go back to a commit that was applied before. Without `--approve` it only
+    /// shows the plan.
+    Rollback {
+        #[command(flatten)]
+        target: Target,
+        /// The digest of the rollback plan. Needs `--commit`.
+        #[arg(long, requires = "commit")]
+        approve: Option<String>,
+        #[command(flatten)]
+        run: Run,
+    },
+    /// Delete an application's objects. Without `--approve` it only shows what
+    /// would be deleted. Git is not read.
+    Remove {
+        #[command(flatten)]
+        state: AppState,
+        /// The digest of the removal preview.
+        #[arg(long)]
+        approve: Option<String>,
+        /// File holding the digest key; created on first use.
+        #[arg(long, env = "ZYVOR_DHRUVA_KEY_FILE")]
+        key_file: Option<PathBuf>,
+        /// Seconds allowed for each call to the cluster.
         #[arg(long, default_value_t = 300)]
         timeout: u64,
-        /// Keep objects that left Git.
-        #[arg(long)]
-        no_prune: bool,
-        /// Take over existing objects that no application owns.
-        #[arg(long)]
-        adopt: bool,
-        /// Take back fields that another tool or person has since set. The
-        /// plan lists them as changes.
-        #[arg(long)]
-        force_conflicts: bool,
         /// Continue although an earlier run is still marked as running.
         #[arg(long)]
         resume: bool,
-        /// An object whose data may be destroyed, as the plan names it. Give it
-        /// once for each.
+        /// An object whose data may be destroyed, as the preview names it. Give
+        /// it once for each.
         #[arg(long, value_name = "OBJECT")]
         accept_data_loss: Vec<String>,
     },
@@ -74,6 +98,62 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show what is applied and whether the cluster still matches it.
+    Status {
+        #[command(flatten)]
+        state: AppState,
+    },
+    /// Say why a plan, or the last apply, looks the way it does.
+    Explain {
+        #[command(subcommand)]
+        what: Explain,
+    },
+    /// Serve the Model Context Protocol on standard input and output, for an
+    /// agent to read. It cannot approve or change anything.
+    Mcp {
+        /// JSON file naming the applications the agent may ask about.
+        #[arg(long)]
+        config: PathBuf,
+        /// Also send the free text of cluster messages, which may hold secrets
+        /// this tool does not know.
+        #[arg(long)]
+        cluster_messages: bool,
+    },
+    /// Say in plain words what applying a commit would do, then show the
+    /// exact changes. Changes nothing.
+    Summarize {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Show what depends on what, from files. Reads no cluster.
+    Map(depmap::Args),
+    /// Suggest rules for fields that differ on every plan. Changes nothing.
+    Noise {
+        #[command(flatten)]
+        target: Target,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Write each rule, with its test cases, to a new file here.
+        #[arg(long, value_name = "DIRECTORY")]
+        out: Option<PathBuf>,
+    },
+    /// Run the test cases of rule files. Needs no cluster.
+    NoiseCheck {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Say whether VMs are stopped on purpose or broken. Changes nothing.
+    VmHealth {
+        #[arg(required = true)]
+        names: Vec<String>,
+        #[arg(long, default_value = "default")]
+        namespace: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare two environments' manifests. Reads Git only.
+    Compare(Box<zyvor_dhruva::compare::cli::CompareArgs>),
     /// Check a commit for removed Kubernetes APIs and risky CRD changes.
     Upgrade {
         #[command(flatten)]
@@ -92,14 +172,90 @@ enum Command {
     },
     /// List the deployments of an application.
     History {
+        #[command(flatten)]
+        state: AppState,
+    },
+    /// Deployments and Kubernetes events in order of time. Changes nothing.
+    Timeline {
         #[arg(long)]
         app: String,
         #[arg(long, default_value = "default")]
         state_namespace: String,
+        /// Seconds after a deployment in which an event is shown with it.
+        #[arg(long, default_value_t = 900)]
+        window: u64,
+        /// Show normal events too, not only warnings.
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Explain why a deployment or deletion is stuck. Changes nothing.
+    Doctor {
+        #[arg(long)]
+        app: String,
+        #[arg(long, default_value = "default")]
+        state_namespace: String,
+        /// Also examine this object, as "apiVersion Kind [namespace/]name".
+        /// Give it once for each.
+        #[arg(long, value_name = "OBJECT")]
+        object: Vec<String>,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+// Parsed once, so the size difference costs nothing.
+#[allow(clippy::large_enum_variant)]
+enum Explain {
+    /// Why each object would be created, changed, deleted or kept.
+    Plan {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Why the last apply or removal failed, or what is unwell since.
+    Apply {
+        #[command(flatten)]
+        state: AppState,
     },
 }
 
 #[derive(Args)]
+struct AppState {
+    #[arg(long)]
+    app: String,
+    /// Where the history Secret is kept.
+    #[arg(long, default_value = "default")]
+    state_namespace: String,
+}
+
+#[derive(Args)]
+struct Run {
+    /// Seconds allowed for each wave to become healthy.
+    #[arg(long, default_value_t = 300)]
+    timeout: u64,
+    /// Keep objects that left Git.
+    #[arg(long)]
+    no_prune: bool,
+    /// Take over existing objects that no application owns.
+    #[arg(long)]
+    adopt: bool,
+    /// Take back fields that another tool or person has since set. The plan
+    /// lists them as changes.
+    #[arg(long)]
+    force_conflicts: bool,
+    /// Continue although an earlier run is still marked as running.
+    #[arg(long)]
+    resume: bool,
+    /// An object whose data may be destroyed, as the plan names it. Give it
+    /// once for each.
+    #[arg(long, value_name = "OBJECT")]
+    accept_data_loss: Vec<String>,
+}
+
+#[derive(Args, Clone)]
 struct Target {
     #[arg(long)]
     app: String,
@@ -296,11 +452,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 println!("{}", serde_json::to_string_pretty(&preview)?);
             } else {
                 summary(&preview);
-                let accept: String = plan
-                    .data_at_risk(true)
-                    .iter()
-                    .map(|object| format!(" --accept-data-loss {object}"))
-                    .collect();
+                let accept = accept_flags(&plan.data_at_risk(true));
                 println!(
                     "\nTo apply exactly this:\n  zyvor-dhruva apply <same options> \
                      --commit {} --approve {}{accept}",
@@ -313,32 +465,80 @@ async fn run(command: Command) -> Result<bool, Failure> {
         Command::Apply {
             target,
             approve,
+            run,
+        } => apply(target, &approve, run, false).await,
+        // `--approve` requires `--commit`, so the target cannot move.
+        Command::Rollback {
+            target,
+            approve: Some(approve),
+            run,
+        } => apply(target, &approve, run, true).await,
+        Command::Rollback {
+            mut target,
+            approve: None,
+            ..
+        } => {
+            let key = key(target.key_file.clone())?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let commit = flow::rollback_target(&state, target.commit.as_deref())?;
+            target.commit = Some(commit.as_str().to_string());
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let plan = flow::rollback_plan(&cluster, &deployment, &state).await?;
+            let unverified = state
+                .history
+                .iter()
+                .rev()
+                .find(|s| s.status == "succeeded" && s.commit == commit.as_str())
+                .is_some_and(|s| s.rendered.is_none());
+            println!(
+                "ROLLBACK from {} to {}",
+                state.applied_commit().unwrap_or("(nothing applied)"),
+                commit.as_str()
+            );
+            if unverified {
+                println!(
+                    "note: this deployment predates render records, so it cannot be \
+                     checked that these are the objects applied then"
+                );
+            }
+            summary(&plan.preview(&key));
+            println!("A rollback does not revert:");
+            for item in flow::NOT_REVERTED {
+                println!("  - {item}");
+            }
+            println!(
+                "\nTo roll back exactly this:\n  zyvor-dhruva rollback <same options> \
+                 --commit {} --approve {}{}",
+                commit.as_str(),
+                plan.digest(&key),
+                accept_flags(&plan.data_at_risk(true))
+            );
+            Ok(true)
+        }
+        Command::Remove {
+            state,
+            approve,
+            key_file,
             timeout,
-            no_prune,
-            adopt,
-            force_conflicts,
             resume,
             accept_data_loss,
         } => {
-            let key = key(target.key_file.clone())?;
-            let (revision, yaml) = rendered(&target)?;
-            let deployment = deployment(&target, revision, &yaml)?;
-            let mut cluster = cluster().await?;
-            if force_conflicts {
-                cluster = cluster.force_conflicts();
-            }
-            let history = History::new(&cluster, &target.state_namespace);
-            let cancel = CancelToken::new();
-            let on_interrupt = cancel.clone();
-            tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    on_interrupt.cancel();
-                }
-            });
+            let key = key(key_file)?;
+            let cluster = cluster().await?;
+            let history = History::new(&cluster, &state.state_namespace);
+            let Some(approve) = approve else {
+                let loaded = history.load(&state.app).await?;
+                let removal = flow::removal(&cluster, &state.app, &loaded).await?;
+                show_removal(&removal, &key);
+                return Ok(true);
+            };
+            let cancel = cancel_on_interrupt();
             let options = Options {
                 timeout: Duration::from_secs(timeout),
-                prune: !no_prune,
-                adopt_unowned: adopt,
                 ..Options::default()
             };
             let approval = Approval {
@@ -347,28 +547,19 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 resume,
                 accept_data_loss: &accept_data_loss,
             };
-            let record = flow::apply(
+            let record = flow::remove(
                 &cluster,
                 &Tokio(Instant::now()),
                 &history,
-                &deployment,
+                &state.app,
                 approval,
                 options,
                 &cancel,
             )
             .await?;
-            for result in &record.results {
-                println!("{:?}\t{}", result.action, result.object);
-                if let Some(message) = &result.message {
-                    println!("\t{message}");
-                }
-            }
-            println!("{:?}", record.status);
-            if let Some(error) = &record.error {
-                println!("{error}");
-                if !force_conflicts && error.contains("conflict with") {
-                    println!("To overwrite what was changed outside Git, add --force-conflicts.");
-                }
+            report(&record);
+            if record.status == Status::Succeeded {
+                println!("Deletion was accepted by the cluster; finalizers may still be running.");
             }
             Ok(record.status == Status::Succeeded)
         }
@@ -385,6 +576,102 @@ async fn run(command: Command) -> Result<bool, Failure> {
             } else {
                 print!("{}", report.text());
             }
+            Ok(true)
+        }
+        Command::Status { state } => {
+            let cluster = cluster().await?;
+            let history = History::new(&cluster, &state.state_namespace);
+            show_status(&flow::status(&cluster, &history, &state.app).await?);
+            Ok(true)
+        }
+        Command::Explain {
+            what: Explain::Plan { target },
+        } => {
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let (_, explanation) = flow::explain_plan(&cluster, &deployment, &state).await?;
+            show_explanation(&explanation);
+            Ok(true)
+        }
+        Command::Explain {
+            what: Explain::Apply { state },
+        } => {
+            let cluster = cluster().await?;
+            let loaded = History::new(&cluster, &state.state_namespace)
+                .load(&state.app)
+                .await?;
+            show_explanation(&flow::explain_apply(&cluster, &loaded).await?);
+            Ok(true)
+        }
+        Command::Mcp {
+            config,
+            cluster_messages,
+        } => serve(config, cluster_messages).await,
+        Command::Summarize { target } => {
+            let key = key(target.key_file.clone())?;
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let plan = flow::plan(&cluster, &deployment, &state).await?;
+            print!("{}", zyvor_dhruva::plain::describe(&plan, &key));
+            Ok(true)
+        }
+        Command::Map(args) => {
+            print!("{}", depmap::run(&args)?);
+            Ok(true)
+        }
+        Command::Noise { target, json, out } => {
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let report = noise::analyse(&cluster, &deployment, &state).await?;
+            if json {
+                println!("{:#}", report.to_json());
+            } else {
+                print!("{}", report.text());
+            }
+            if let Some(directory) = out {
+                for file in report.write_rules(&directory)? {
+                    eprintln!("wrote {file}");
+                }
+            }
+            Ok(true)
+        }
+        Command::NoiseCheck { files } => {
+            let mut passed = true;
+            for file in files {
+                let result = std::fs::read(&file)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()))
+                    .and_then(|value| noise::Rule::from_json(&value))
+                    .and_then(|rule| rule.check());
+                match result {
+                    Ok(()) => println!("ok      {}", file.display()),
+                    Err(e) => {
+                        passed = false;
+                        println!("failed  {}: {e}", file.display());
+                    }
+                }
+            }
+            Ok(passed)
+        }
+        Command::VmHealth {
+            names,
+            namespace,
+            json,
+        } => vm_health(&namespace, &names, json).await,
+        Command::Compare(args) => {
+            zyvor_dhruva::compare::cli::run(&args)?;
             Ok(true)
         }
         Command::Upgrade {
@@ -415,19 +702,426 @@ async fn run(command: Command) -> Result<bool, Failure> {
             }
             Ok(!report.is_breaking())
         }
-        Command::History {
-            app,
-            state_namespace,
-        } => {
+        Command::History { state } => {
             let cluster = cluster().await?;
-            let state = History::new(&cluster, state_namespace).load(&app).await?;
+            let state = History::new(&cluster, state.state_namespace)
+                .load(&state.app)
+                .await?;
             for entry in &state.history {
                 let error = entry.error.as_deref().unwrap_or("");
                 println!("{}  {}  {error}", entry.commit, entry.status);
             }
             Ok(true)
         }
+        Command::Timeline {
+            app,
+            state_namespace,
+            window,
+            all,
+            json,
+        } => {
+            let client = kube::Client::try_default().await?;
+            let cluster = KubeCluster::new(client.clone());
+            let state = History::new(&cluster, state_namespace).load(&app).await?;
+            let options = timeline::Options { window, all };
+            let found = timeline::timeline(&KubeEvents::new(client), &app, &state, options).await;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&found.to_json())?);
+            } else {
+                print!("{}", found.to_text());
+            }
+            Ok(true)
+        }
+        Command::Doctor {
+            app,
+            state_namespace,
+            object,
+            json,
+        } => {
+            let extra = object
+                .iter()
+                .map(|text| {
+                    doctor::parse_object(text)
+                        .ok_or("--object is \"apiVersion Kind [namespace/]name\"")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let cluster = cluster().await?;
+            let history = History::new(&cluster, state_namespace);
+            let report = doctor::examine(&cluster, &history, &app, &extra).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+            } else {
+                diagnosis(&report);
+            }
+            Ok(report.clear() && (report.known || !extra.is_empty()))
+        }
     }
+}
+
+/// The applications of an MCP configuration file.
+struct Configured(Vec<Target>);
+
+impl Configured {
+    /// `{"apps": [{"app": "shop", "repo": "...", ...}]}`, with the names of the
+    /// command's options in camel case. Unknown names are refused.
+    fn read(path: &std::path::Path) -> Result<Self, Failure> {
+        let value: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        let apps = value["apps"]
+            .as_array()
+            .filter(|_| value.as_object().is_some_and(|o| o.len() == 1))
+            .ok_or("the configuration is an object with only a list `apps`")?;
+        apps.iter()
+            .map(configured)
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+}
+
+fn configured(value: &Value) -> Result<Target, Failure> {
+    let mut target = Target {
+        app: String::new(),
+        repo: String::new(),
+        reference: "main".into(),
+        commit: None,
+        path: ".".into(),
+        kustomize: None,
+        namespace: "default".into(),
+        allow_namespace: Vec::new(),
+        allow_kind: Vec::new(),
+        allow_cluster_kind: Vec::new(),
+        state_namespace: "default".into(),
+        key_file: None,
+        allow_file: false,
+    };
+    for (name, value) in value.as_object().ok_or("each application is an object")? {
+        let wrong = || format!("`{name}` is unknown or has the wrong type");
+        let text = || value.as_str().map(str::to_string).ok_or_else(wrong);
+        let list = || {
+            value
+                .as_array()
+                .and_then(|l| l.iter().map(|v| v.as_str().map(str::to_string)).collect())
+                .ok_or_else(wrong)
+        };
+        match name.as_str() {
+            "app" => target.app = text()?,
+            "repo" => target.repo = text()?,
+            "ref" => target.reference = text()?,
+            "path" => target.path = text()?,
+            "kustomize" => target.kustomize = Some(text()?.into()),
+            "namespace" => target.namespace = text()?,
+            "allowNamespace" => target.allow_namespace = list()?,
+            "allowKind" => target.allow_kind = list()?,
+            "allowClusterKind" => target.allow_cluster_kind = list()?,
+            "stateNamespace" => target.state_namespace = text()?,
+            _ => return Err(wrong().into()),
+        }
+    }
+    if target.app.is_empty() || target.repo.is_empty() {
+        return Err("each application needs `app` and `repo`".into());
+    }
+    Ok(target)
+}
+
+impl mcp::Source for Configured {
+    fn apps(&self) -> Vec<mcp::App> {
+        self.0
+            .iter()
+            .map(|t| mcp::App {
+                name: t.app.clone(),
+                state_namespace: t.state_namespace.clone(),
+            })
+            .collect()
+    }
+
+    fn render(&self, app: &str, commit: Option<&Revision>) -> Result<mcp::Rendered, String> {
+        let found = self.0.iter().find(|t| t.app == app);
+        let mut target = found.ok_or("not a configured application")?.clone();
+        target.commit = commit.map(|c| c.as_str().to_string());
+        let (revision, yaml) = rendered(&target).map_err(|e| e.to_string())?;
+        let made = deployment(&target, revision.clone(), &yaml).map_err(|e| e.to_string())?;
+        let (plan_options, policy) = (made.plan_options, made.policy);
+        Ok(mcp::Rendered {
+            revision,
+            yaml,
+            plan_options,
+            policy,
+        })
+    }
+}
+
+/// One request per line, one answer per line. Standard output carries nothing
+/// else; what was asked is logged to standard error.
+async fn serve(config: PathBuf, cluster_messages: bool) -> Result<bool, Failure> {
+    use std::io::BufRead;
+    let source = Configured::read(&config)?;
+    let mut server = mcp::Server::new(cluster().await?, source);
+    if cluster_messages {
+        server = server.with_cluster_messages();
+    }
+    let mut input = std::io::stdin().lock();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        // Never more than a request may be, and one byte to tell that it was.
+        let limit = mcp::MAX_REQUEST as u64 + 1;
+        if (&mut input).take(limit).read_until(b'\n', &mut line)? == 0 {
+            return Ok(true);
+        }
+        if line.len() > mcp::MAX_REQUEST {
+            return Err("a request is too large".into());
+        }
+        let text = String::from_utf8_lossy(&line);
+        if text.trim().is_empty() {
+            continue;
+        }
+        let mut log = |message: &str| eprintln!("mcp: {message}");
+        if let Some(answer) = server.handle(text.trim(), &mut log).await {
+            println!("{answer}");
+            std::io::stdout().flush()?;
+        }
+    }
+}
+
+fn cancel_on_interrupt() -> CancelToken {
+    let cancel = CancelToken::new();
+    let on_interrupt = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            on_interrupt.cancel();
+        }
+    });
+    cancel
+}
+
+/// An approved apply, or rollback.
+async fn apply(target: Target, approve: &str, run: Run, back: bool) -> Result<bool, Failure> {
+    let key = key(target.key_file.clone())?;
+    let (revision, yaml) = rendered(&target)?;
+    let deployment = deployment(&target, revision, &yaml)?;
+    let mut cluster = cluster().await?;
+    if run.force_conflicts {
+        cluster = cluster.force_conflicts();
+    }
+    let history = History::new(&cluster, &target.state_namespace);
+    let cancel = cancel_on_interrupt();
+    let options = Options {
+        timeout: Duration::from_secs(run.timeout),
+        prune: !run.no_prune,
+        adopt_unowned: run.adopt,
+        ..Options::default()
+    };
+    let approval = Approval {
+        digest: approve,
+        key: &key,
+        resume: run.resume,
+        accept_data_loss: &run.accept_data_loss,
+    };
+    let clock = Tokio(Instant::now());
+    let record = if back {
+        flow::rollback(
+            &cluster,
+            &clock,
+            &history,
+            &deployment,
+            approval,
+            options,
+            &cancel,
+        )
+        .await?
+    } else {
+        flow::apply(
+            &cluster,
+            &clock,
+            &history,
+            &deployment,
+            approval,
+            options,
+            &cancel,
+        )
+        .await?
+    };
+    report(&record);
+    if let Some(error) = &record.error {
+        if !run.force_conflicts && error.contains("conflict with") {
+            println!("To overwrite what was changed outside Git, add --force-conflicts.");
+        }
+        println!(
+            "To see why: zyvor-dhruva explain apply --app {} --state-namespace {}",
+            target.app, target.state_namespace
+        );
+    }
+    Ok(record.status == Status::Succeeded)
+}
+
+fn report(record: &Record) {
+    for result in &record.results {
+        println!("{:?}\t{}", result.action, result.object);
+        if let Some(message) = &result.message {
+            println!("\t{message}");
+        }
+    }
+    println!("{:?}", record.status);
+    if let Some(error) = &record.error {
+        println!("{error}");
+    }
+}
+
+fn accept_flags(objects: &[String]) -> String {
+    objects
+        .iter()
+        .map(|object| format!(" --accept-data-loss {object}"))
+        .collect()
+}
+
+fn show_removal(removal: &Removal, key: &DigestKey) {
+    let preview = removal.plan().preview(key);
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    println!("REMOVE: nothing has been changed yet");
+    for item in preview["delete"].as_array().into_iter().flatten() {
+        println!("delete    {}", text(&item["object"]));
+    }
+    for object in preview["leftAlone"].as_array().into_iter().flatten() {
+        println!(
+            "release   {}  (not marked as this application's; it stays)",
+            text(object)
+        );
+    }
+    for item in preview["keep"].as_array().into_iter().flatten() {
+        println!(
+            "keep      {}  ({})",
+            text(&item["object"]),
+            text(&item["reason"])
+        );
+    }
+    risks(&preview);
+    println!(
+        "\nTo delete exactly what is listed as delete:\n  zyvor-dhruva remove <same options> \
+         --approve {}{}",
+        removal.digest(key),
+        accept_flags(&removal.plan().data_at_risk(true))
+    );
+}
+
+fn show_status(status: &flow::AppStatus) {
+    println!(
+        "applied commit: {}",
+        status.applied.as_deref().unwrap_or("none")
+    );
+    match &status.latest {
+        Some(latest) => println!("latest run:     {} of {}", latest.status, latest.commit),
+        None => println!("latest run:     none"),
+    }
+    if let Some(error) = status.latest.as_ref().and_then(|l| l.error.as_ref()) {
+        println!("                {error}");
+    }
+    match &status.locked_by {
+        Some(holder) => println!("locked:         by {holder}"),
+        None => println!("locked:         no"),
+    }
+    if status.unfinished && status.locked_by.is_none() {
+        println!("the latest run did not finish");
+    }
+    for o in &status.objects {
+        let state = match &o.state {
+            ObjectState::InSync => "in sync".to_string(),
+            ObjectState::Differs(paths) => format!("differs: {}", paths.join(", ")),
+            ObjectState::Missing => "missing".into(),
+            ObjectState::NotOwned => "not marked as this application's".into(),
+            ObjectState::NotDeleted => "left Git or was to be removed; still there".into(),
+        };
+        let health = match &o.health {
+            None => "",
+            Some(Health::Healthy) => ", healthy",
+            Some(Health::Progressing(_)) => ", progressing",
+            Some(Health::Failed(_)) => ", failed",
+        };
+        println!("  {}  {state}{health}", o.object);
+    }
+    if status.differs() {
+        println!("The cluster differs from what was recorded.");
+    } else if !status.objects.is_empty() {
+        println!("The cluster matches what was recorded. Git was not read; use plan for that.");
+    }
+}
+
+fn show_explanation(explanation: &Explanation) {
+    for line in &explanation.summary {
+        println!("{line}");
+    }
+    for finding in &explanation.findings {
+        println!("{}", finding.object);
+        for fact in &finding.facts {
+            println!("  {fact}");
+        }
+    }
+    if explanation.findings.is_empty() {
+        println!("nothing more to explain");
+    }
+}
+
+fn risks(preview: &Value) {
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let risks = preview["risks"].as_array().into_iter().flatten();
+    for (i, risk) in risks.enumerate() {
+        if i == 0 {
+            println!("risks:");
+        }
+        println!(
+            "  {:<10}{}: {}",
+            text(&risk["kind"]),
+            text(&risk["object"]),
+            text(&risk["reason"])
+        );
+    }
+}
+
+fn diagnosis(report: &doctor::Report) {
+    if !report.known {
+        println!("no history for this application in this state namespace");
+    }
+    for finding in &report.findings {
+        println!(
+            "{:<9}{}: {}",
+            finding.severity.name(),
+            finding.subject,
+            finding.cause
+        );
+        for quote in &finding.quoted {
+            println!("         {}: {:?}", quote.field, quote.text);
+        }
+        println!("         next: {}", finding.next);
+    }
+    for (object, why) in &report.unchecked {
+        println!("unknown  {object}: could not be read: {why:?}");
+    }
+    println!(
+        "{} objects examined, {} findings",
+        report.examined,
+        report.findings.len()
+    );
+}
+
+/// `false` when a VM is missing or needs attention.
+async fn vm_health(namespace: &str, names: &[String], json: bool) -> Result<bool, Failure> {
+    let cluster = cluster().await?;
+    let mut fine = true;
+    for name in names {
+        let Some(found) = zyvor_dhruva::vm_health::inspect(&cluster, namespace, name).await? else {
+            eprintln!("{namespace}/{name}: no such VirtualMachine");
+            fine = false;
+            continue;
+        };
+        fine &= !found.verdict.needs_attention();
+        if json {
+            let mut out = found.to_json();
+            out["namespace"] = namespace.into();
+            out["name"] = name.as_str().into();
+            println!("{out}");
+        } else {
+            println!("{namespace}/{name}  {found}");
+        }
+    }
+    Ok(fine)
 }
 
 fn summary(preview: &Value) {
@@ -490,17 +1184,6 @@ fn summary(preview: &Value) {
             text(&item["reason"])
         );
     }
-    let risks = preview["risks"].as_array().into_iter().flatten();
-    for (i, risk) in risks.enumerate() {
-        if i == 0 {
-            println!("risks:");
-        }
-        println!(
-            "  {:<10}{}: {}",
-            text(&risk["kind"]),
-            text(&risk["object"]),
-            text(&risk["reason"])
-        );
-    }
+    risks(preview);
     println!("{}", preview["summary"]);
 }

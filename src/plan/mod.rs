@@ -161,6 +161,9 @@ pub enum KeepReason {
     NamespaceInUse,
     /// Deleting the definition would delete objects that stay.
     TypeInUse,
+    /// Removing an application never deletes a namespace or definition: what
+    /// is inside it may not be the application's, and cannot be seen.
+    Container,
 }
 
 /// Left Git but stays in the cluster.
@@ -357,6 +360,41 @@ impl Plan {
             }
         }
         self
+    }
+
+    /// Keeps every namespace and definition that would be deleted, for
+    /// removing an application: deleting one takes objects with it that this
+    /// application does not own.
+    pub(crate) fn keep_containers(mut self) -> Self {
+        let (containers, deletes): (Vec<_>, Vec<_>) = self.deletes.into_iter().partition(|d| {
+            !d.left_alone && matches!(Stage::of(&d.target), Stage::Namespace | Stage::Definition)
+        });
+        self.deletes = deletes;
+        for delete in containers {
+            self.risks
+                .retain(|r| !(r.by_prune && r.target == delete.target));
+            self.kept.push(Kept {
+                record: Value::Null,
+                target: delete.target,
+                reason: KeepReason::Container,
+            });
+        }
+        self.kept.sort_by(|a, b| a.target.cmp(&b.target));
+        self
+    }
+
+    /// Identifies the rendered objects, so that a later rollback can tell that
+    /// it renders the same ones. **Do not show it:** it is unkeyed.
+    pub(crate) fn fingerprint(&self) -> String {
+        let mut objects: Vec<_> = self.applies.iter().collect();
+        objects.sort_by(|a, b| a.target.cmp(&b.target));
+        digest::fingerprint(&objects.iter().map(|a| a.object.clone()).collect())
+    }
+
+    /// Signs what an approval of removing `app` covers. It differs from the
+    /// digest of any apply.
+    pub(crate) fn removal_digest(&self, app: &str, key: &DigestKey) -> String {
+        key.sign(&json!(["zyvor-dhruva remove 1", app, self.digest(key)]))
     }
 
     /// What could go wrong, data loss first.
@@ -587,6 +625,7 @@ fn reason(reason: KeepReason) -> &'static str {
         KeepReason::Policy => "policy",
         KeepReason::NamespaceInUse => "namespaceInUse",
         KeepReason::TypeInUse => "typeInUse",
+        KeepReason::Container => "container",
     }
 }
 

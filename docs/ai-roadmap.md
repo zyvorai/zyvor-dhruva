@@ -1,6 +1,11 @@
 # AI and agent features
 
-Research as of 29 December 2026. **None of the features below are built.**
+Research as of 29 December 2026. **Built:** a read-only MCP server (part of 1),
+the injection tripwire (15) and the redacted, size-limited context that any
+advice would receive; drift triage (5) is in `drift`, without reading the audit
+log. Nothing calls a model. The other features are not built in this tree;
+`explain` quotes recorded and cluster evidence without a model, which is a base
+for 2.
 
 ## What ships today
 - **Argo CD**: no built-in AI found. The argoproj-labs [MCP server](https://github.com/argoproj-labs/mcp-for-argocd) has app, resource, event, log, sync, delete and action tools, with an opt-in read-only mode (writes are on by default).
@@ -26,6 +31,19 @@ Research as of 29 December 2026. **None of the features below are built.**
 
 ## Rules for every feature
 The model gets redacted, size-limited data, labelled untrusted. It has no cluster or Git write credential and cannot approve. Output is schema-checked text, a typed request from a fixed set, or a patch for a PR; never a command. Redaction fails closed. Every change becomes a plan a human approves by digest. Any model (local included); core works with none. Egress is explicit and logged.
+
+## What is built
+
+- **1, in part.** `zyvor-dhruva mcp`: status, history, plan and explanations over
+  standard input and output, with the caller's own credentials. It has no tool
+  that changes anything and returns no digest. Not built: a networked server with
+  its own sign-in of each user.
+- **15.** `advice::tripwire` flags instruction-like phrases and invisible
+  characters. A fixed phrase list in English: advisory, and easy to get around.
+- **Context for advice.** `advice::Bundle`, used by every MCP answer. Redaction
+  is by known Secret values and by the shape of credentials, so it cannot be
+  complete; that is why values are never included and cluster messages are off
+  unless asked for. Not built: feature 16, a record of what a model saw.
 
 ## Features
 "Have it": Yes, Part, or NF (not found in this limited search, not proof of absence). Sizes are estimates.

@@ -7,6 +7,8 @@
 # ServiceAccount per target namespace, and list only the kinds that application
 # really has. The engine reads objects by name, so it needs no list or watch.
 # Server-side apply needs `patch`, plus `create` for objects that do not exist.
+# `remove` needs `delete` on what it is to delete, the same as pruning.
+# `status` needs nothing more. `explain` reads more: see the last Role.
 #
 # This is still a lot of power: whoever can create workloads in a namespace can
 # run them with any ServiceAccount, Secret or volume of that namespace. Protect
@@ -83,3 +85,20 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: zyvor-dhruva-deploy
+---
+# Optional, for whoever runs `explain`; the deploy Job does not need it. Events
+# and pods are listed, which shows those of everything in the namespace. Without
+# it `explain` says what it could not read. Bind it to a person or group.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: zyvor-dhruva-explain
+  namespace: my-app
+rules:
+  - apiGroups: [""]
+    resources: ["events", "pods"]
+    verbs: ["list"]
+  # Only for virtual machines:
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachineinstances"]
+    verbs: ["get"]
