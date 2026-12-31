@@ -23,6 +23,8 @@ zyvor-dhruva apply --app shop --repo https://github.com/you/repo --path deploy \
   --commit <commit from the plan> --approve <digest from the plan>
 zyvor-dhruva history --app shop
 zyvor-dhruva timeline --app shop
+
+zyvor-dhruva vm-health --namespace shop db
 ```
 
 `plan` changes nothing. `apply` plans again and refuses unless the result has the
@@ -188,6 +190,17 @@ differences are listed by path, since they may be edits by hand. It reads no
 Secrets and changes nothing in the cluster. `plan` does not read rule files, so
 only the change in Git removes the difference today.
 
+## VM health
+
+`vm-health` reads a VM, its instance and, for `RestartRequired`, the revision it
+was started from. It says whether the VM is healthy, stopped or paused on
+purpose, in transition, not ready or broken, and quotes the conditions behind
+that. For a restart it names the changed fields, not their values. It uses fixed
+rules, changes nothing, and exits with failure if a VM needs attention. It needs
+`get` on `virtualmachines`, `virtualmachineinstances` and, for the changed
+fields, `controllerrevisions` (group `apps`). The rules follow the KubeVirt 1.10
+source and have not been tried on a real KubeVirt cluster.
+
 ## Where it differs from a controller-based tool
 
 - One Job per deployment, so one noisy application cannot slow the others.
@@ -212,6 +225,7 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 
 | `noise` | Suggests reviewable rules for fields that differ on every plan |
 | `health` | Success only once the cluster has processed the change |
+| `vm_health` | Whether a KubeVirt VM is stopped on purpose or broken, and why it needs a restart |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
 | `job` | The manifest of the Job a deployment runs in |
 | `timeline` | Deployments and Kubernetes events in order of time |
