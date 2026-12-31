@@ -16,6 +16,8 @@
 - The history also records what each applied commit rendered to. `Summary` has a
   `rendered` field, and there is a `removed` status and a `Container` keep
   reason.
+- The `timeline` command: deployments beside Kubernetes events, correlated by
+  time only. History now keeps when each deployment started and finished.
 - `flow`: apply only the plan that was approved; the digest also covers the live
   object's UID and generation. History is kept in a Secret.
 - The `zyvor-dhruva` command: `plan`, `apply` and `history`.

@@ -20,6 +20,7 @@ use zyvor_dhruva::mcp;
 use zyvor_dhruva::plan::{DigestKey, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
 use zyvor_dhruva::source;
+use zyvor_dhruva::timeline::{self, KubeEvents};
 use zyvor_dhruva::Revision;
 
 type Failure = Box<dyn std::error::Error>;
@@ -118,6 +119,21 @@ enum Command {
     History {
         #[command(flatten)]
         state: AppState,
+    },
+    /// Deployments and Kubernetes events in order of time. Changes nothing.
+    Timeline {
+        #[arg(long)]
+        app: String,
+        #[arg(long, default_value = "default")]
+        state_namespace: String,
+        /// Seconds after a deployment in which an event is shown with it.
+        #[arg(long, default_value_t = 900)]
+        window: u64,
+        /// Show normal events too, not only warnings.
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -510,6 +526,25 @@ async fn run(command: Command) -> Result<bool, Failure> {
             for entry in &state.history {
                 let error = entry.error.as_deref().unwrap_or("");
                 println!("{}  {}  {error}", entry.commit, entry.status);
+            }
+            Ok(true)
+        }
+        Command::Timeline {
+            app,
+            state_namespace,
+            window,
+            all,
+            json,
+        } => {
+            let client = kube::Client::try_default().await?;
+            let cluster = KubeCluster::new(client.clone());
+            let state = History::new(&cluster, state_namespace).load(&app).await?;
+            let options = timeline::Options { window, all };
+            let found = timeline::timeline(&KubeEvents::new(client), &app, &state, options).await;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&found.to_json())?);
+            } else {
+                print!("{}", found.to_text());
             }
             Ok(true)
         }

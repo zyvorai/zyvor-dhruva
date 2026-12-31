@@ -27,6 +27,7 @@ pub mod render;
 pub mod revision;
 #[cfg(unix)]
 pub mod source;
+pub mod timeline;
 
 pub use cluster::{Cluster, ClusterError, Evidence, Exclusive};
 pub use diff::{diff, Change, FieldChange, FieldOp, Segment};

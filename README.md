@@ -22,6 +22,7 @@ zyvor-dhruva plan  --app shop --repo https://github.com/you/repo --ref main --pa
 zyvor-dhruva apply --app shop --repo https://github.com/you/repo --path deploy \
   --commit <commit from the plan> --approve <digest from the plan>
 zyvor-dhruva history --app shop
+zyvor-dhruva timeline --app shop
 ```
 
 `plan` changes nothing. `apply` plans again and refuses unless the result has the
@@ -53,6 +54,12 @@ who `managedFields` says wrote them, whether Git changed them too, and suggests
 leaves in place. It changes nothing, ignores no field for you and shows no live
 value. A manager name is chosen by the client and is not an identity; the audit
 log is not read.
+
+`timeline` lists deployments beside the warning events of the application's
+objects (`--all` for every event, `--json` for tools). It changes nothing and
+needs `list` on `events` in those namespaces. An event shown with a deployment
+began during it or within `--window` seconds after: **correlation by time, not
+cause**. Kubernetes keeps events only briefly, one hour by default.
 
 ## After an apply
 
@@ -190,6 +197,7 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `health` | Success only once the cluster has processed the change |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
 | `job` | The manifest of the Job a deployment runs in |
+| `timeline` | Deployments and Kubernetes events in order of time |
 
 ```rust
 use serde_json::json;
