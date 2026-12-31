@@ -3,6 +3,7 @@
 
 //! `zyvor-dhruva compare`. Fetches and renders; never talks to a cluster.
 
+use crate::term;
 use std::path::PathBuf;
 
 use clap::Args;
@@ -115,27 +116,13 @@ fn names(given: &[String], mine: &Origin<'_>, other: &Origin<'_>) -> EnvNames {
     EnvNames::new(guess)
 }
 
-/// Text from the repository must not steer the terminal.
-fn clean(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        // Controls, and the marks that reorder text on screen.
-        if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
-            out.extend(c.escape_default());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 fn line(finding: &Finding) -> String {
-    let mut line = format!("  {}", clean(&finding.object));
+    let mut line = format!("  {}", term::line(&finding.object));
     if !finding.field.is_empty() {
-        line.push_str(&format!("  {}", clean(&finding.field)));
+        line.push_str(&format!("  {}", term::line(&finding.field)));
     }
     if finding.from.is_some() || finding.to.is_some() {
-        let value = |v: &Option<String>| clean(v.as_deref().unwrap_or("(not shown)"));
+        let value = |v: &Option<String>| term::line(v.as_deref().unwrap_or("(not shown)"));
         line.push_str(&format!(
             "  {} -> {}",
             value(&finding.from),
@@ -185,7 +172,7 @@ pub fn run(args: &CompareArgs) -> Result<(), Failure> {
         out["to"] = serde_json::json!({
             "revision": b_revision.as_str(), "path": second.path, "env": b_names.names(),
         });
-        println!("{}", serde_json::to_string_pretty(&out)?);
+        println!("{}", term::json(&serde_json::to_string_pretty(&out)?));
         return Ok(());
     }
     for (label, revision, origin, names) in [
@@ -195,12 +182,12 @@ pub fn run(args: &CompareArgs) -> Result<(), Failure> {
         let known = if names.names().is_empty() {
             "nothing".to_string()
         } else {
-            clean(&names.names().join(", "))
+            term::line(&names.names().join(", "))
         };
         println!(
             "{label}  {}  {}  (known as: {known})",
             revision.as_str(),
-            clean(origin.path)
+            term::line(origin.path)
         );
     }
     for (verdict, title) in [
@@ -298,6 +285,9 @@ mod tests {
 
     #[test]
     fn control_characters_are_escaped() {
-        assert_eq!(clean("a\u{1b}[2J\n\u{202e}b"), "a\\u{1b}[2J\\n\\u{202e}b");
+        assert_eq!(
+            term::line("a\u{1b}[2J\n\u{202e}b"),
+            "a\\u{1b}[2J\\n\\u{202e}b"
+        );
     }
 }

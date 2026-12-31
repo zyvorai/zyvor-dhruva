@@ -23,9 +23,34 @@ use zyvor_dhruva::noise;
 use zyvor_dhruva::plan::{DigestKey, Manifests, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
 use zyvor_dhruva::source;
+use zyvor_dhruva::term;
 use zyvor_dhruva::timeline::{self, KubeEvents};
 use zyvor_dhruva::upgrade::{self, Release};
 use zyvor_dhruva::{Cluster, ObjectRef, Revision};
+
+/// Prints one line. Text from a repository or a cluster cannot add another.
+macro_rules! say {
+    () => {
+        println!()
+    };
+    ($($arg:tt)*) => {
+        println!("{}", term::line(&format!($($arg)*)))
+    };
+}
+
+macro_rules! warn_line {
+    ($($arg:tt)*) => {
+        eprintln!("{}", term::line(&format!($($arg)*)))
+    };
+}
+
+fn emit_block(text: &str) {
+    print!("{}", term::block(text));
+}
+
+fn emit_json(text: &str) {
+    println!("{}", term::json(text));
+}
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -316,7 +341,7 @@ async fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
-            eprintln!("error: {e}");
+            warn_line!("error: {e}");
             ExitCode::FAILURE
         }
     }
@@ -450,13 +475,14 @@ async fn run(command: Command) -> Result<bool, Failure> {
             let plan = flow::plan(&cluster, &deployment, &state).await?;
             let preview = plan.preview(&key);
             if json {
-                println!("{}", serde_json::to_string_pretty(&preview)?);
+                emit_json(&serde_json::to_string_pretty(&preview)?);
             } else {
                 summary(&preview);
                 let accept = accept_flags(&plan.data_at_risk(true));
-                println!(
-                    "\nTo apply exactly this:\n  zyvor-dhruva apply <same options> \
-                     --commit {} --approve {}{accept}",
+                say!();
+                say!("To apply exactly this:");
+                say!(
+                    "  zyvor-dhruva apply <same options> --commit {} --approve {}{accept}",
                     plan.revision().as_str(),
                     plan.digest(&key)
                 );
@@ -495,25 +521,26 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .rev()
                 .find(|s| s.status == "succeeded" && s.commit == commit.as_str())
                 .is_some_and(|s| s.rendered.is_none());
-            println!(
+            say!(
                 "ROLLBACK from {} to {}",
                 state.applied_commit().unwrap_or("(nothing applied)"),
                 commit.as_str()
             );
             if unverified {
-                println!(
+                say!(
                     "note: this deployment predates render records, so it cannot be \
                      checked that these are the objects applied then"
                 );
             }
             summary(&plan.preview(&key));
-            println!("A rollback does not revert:");
+            say!("A rollback does not revert:");
             for item in flow::NOT_REVERTED {
-                println!("  - {item}");
+                say!("  - {item}");
             }
-            println!(
-                "\nTo roll back exactly this:\n  zyvor-dhruva rollback <same options> \
-                 --commit {} --approve {}{}",
+            say!();
+            say!("To roll back exactly this:");
+            say!(
+                "  zyvor-dhruva rollback <same options> --commit {} --approve {}{}",
                 commit.as_str(),
                 plan.digest(&key),
                 accept_flags(&plan.data_at_risk(true))
@@ -560,7 +587,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
             .await?;
             report(&record);
             if record.status == Status::Succeeded {
-                println!("Deletion was accepted by the cluster; finalizers may still be running.");
+                say!("Deletion was accepted by the cluster; finalizers may still be running.");
             }
             Ok(record.status == Status::Succeeded)
         }
@@ -573,9 +600,9 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             let report = zyvor_dhruva::drift::triage(&cluster, &deployment, &state).await?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+                emit_json(&serde_json::to_string_pretty(&report.to_json())?);
             } else {
-                print!("{}", report.text());
+                emit_block(&report.text());
             }
             Ok(true)
         }
@@ -621,11 +648,11 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .load(&target.app)
                 .await?;
             let plan = flow::plan(&cluster, &deployment, &state).await?;
-            print!("{}", zyvor_dhruva::plain::describe(&plan, &key));
+            emit_block(&zyvor_dhruva::plain::describe(&plan, &key));
             Ok(true)
         }
         Command::Map(args) => {
-            print!("{}", depmap::run(&args)?);
+            emit_block(&depmap::run(&args)?);
             Ok(true)
         }
         Command::Noise { target, json, out } => {
@@ -637,13 +664,13 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             let report = noise::analyse(&cluster, &deployment, &state).await?;
             if json {
-                println!("{:#}", report.to_json());
+                emit_json(&format!("{:#}", report.to_json()));
             } else {
-                print!("{}", report.text());
+                emit_block(&report.text());
             }
             if let Some(directory) = out {
                 for file in report.write_rules(&directory)? {
-                    eprintln!("wrote {file}");
+                    warn_line!("wrote {file}");
                 }
             }
             Ok(true)
@@ -657,10 +684,10 @@ async fn run(command: Command) -> Result<bool, Failure> {
                     .and_then(|value| noise::Rule::from_json(&value))
                     .and_then(|rule| rule.check());
                 match result {
-                    Ok(()) => println!("ok      {}", file.display()),
+                    Ok(()) => say!("ok      {}", file.display()),
                     Err(e) => {
                         passed = false;
-                        println!("failed  {}: {e}", file.display());
+                        say!("failed  {}: {e}", file.display());
                     }
                 }
             }
@@ -696,10 +723,10 @@ async fn run(command: Command) -> Result<bool, Failure> {
             };
             let report = upgrade::advise(new.objects(), &previous, release);
             if json {
-                println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+                emit_json(&serde_json::to_string_pretty(&report.to_json())?);
             } else {
-                println!("commit {} on Kubernetes {release}", revision.as_str());
-                println!("{report}");
+                say!("commit {} on Kubernetes {release}", revision.as_str());
+                emit_block(&format!("{report}\n"));
             }
             Ok(!report.is_breaking())
         }
@@ -714,7 +741,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             for entry in &state.history {
                 let error = entry.error.as_deref().unwrap_or("");
-                println!("{}  {}  {error}", entry.commit, entry.status);
+                say!("{}  {}  {error}", entry.commit, entry.status);
             }
             Ok(true)
         }
@@ -731,9 +758,9 @@ async fn run(command: Command) -> Result<bool, Failure> {
             let options = timeline::Options { window, all };
             let found = timeline::timeline(&KubeEvents::new(client), &app, &state, options).await;
             if json {
-                println!("{}", serde_json::to_string_pretty(&found.to_json())?);
+                emit_json(&serde_json::to_string_pretty(&found.to_json())?);
             } else {
-                print!("{}", found.to_text());
+                emit_block(&found.to_text());
             }
             Ok(true)
         }
@@ -754,7 +781,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
             let history = History::new(&cluster, state_namespace);
             let report = doctor::examine(&cluster, &history, &app, &extra).await?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+                emit_json(&serde_json::to_string_pretty(&report.to_json())?);
             } else {
                 diagnosis(&report);
             }
@@ -879,9 +906,9 @@ async fn serve(config: PathBuf, cluster_messages: bool) -> Result<bool, Failure>
         if text.trim().is_empty() {
             continue;
         }
-        let mut log = |message: &str| eprintln!("mcp: {message}");
+        let mut log = |message: &str| warn_line!("mcp: {message}");
         if let Some(answer) = server.handle(text.trim(), &mut log).await {
-            println!("{answer}");
+            emit_json(&answer.to_string());
             std::io::stdout().flush()?;
         }
     }
@@ -948,11 +975,12 @@ async fn apply(target: Target, approve: &str, run: Run, back: bool) -> Result<bo
     report(&record);
     if let Some(error) = &record.error {
         if !run.force_conflicts && error.contains("conflict with") {
-            println!("To overwrite what was changed outside Git, add --force-conflicts.");
+            say!("To overwrite what was changed outside Git, add --force-conflicts.");
         }
-        println!(
+        say!(
             "To see why: zyvor-dhruva explain apply --app {} --state-namespace {}",
-            target.app, target.state_namespace
+            target.app,
+            target.state_namespace
         );
     }
     Ok(record.status == Status::Succeeded)
@@ -960,71 +988,72 @@ async fn apply(target: Target, approve: &str, run: Run, back: bool) -> Result<bo
 
 fn report(record: &Record) {
     for result in &record.results {
-        println!("{:?}\t{}", result.action, result.object);
+        say!("{:?}  {}", result.action, result.object);
         if let Some(message) = &result.message {
-            println!("\t{message}");
+            say!("    {message}");
         }
     }
-    println!("{:?}", record.status);
+    say!("{:?}", record.status);
     if let Some(error) = &record.error {
-        println!("{error}");
+        say!("{error}");
     }
 }
 
 fn accept_flags(objects: &[String]) -> String {
     objects
         .iter()
-        .map(|object| format!(" --accept-data-loss {object}"))
+        .map(|object| format!(" --accept-data-loss {}", term::shell_word(object)))
         .collect()
 }
 
 fn show_removal(removal: &Removal, key: &DigestKey) {
     let preview = removal.plan().preview(key);
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    println!("REMOVE: nothing has been changed yet");
+    say!("REMOVE: nothing has been changed yet");
     for item in preview["delete"].as_array().into_iter().flatten() {
-        println!("delete    {}", text(&item["object"]));
+        say!("delete    {}", text(&item["object"]));
     }
     for object in preview["leftAlone"].as_array().into_iter().flatten() {
-        println!(
+        say!(
             "release   {}  (not marked as this application's; it stays)",
             text(object)
         );
     }
     for item in preview["keep"].as_array().into_iter().flatten() {
-        println!(
+        say!(
             "keep      {}  ({})",
             text(&item["object"]),
             text(&item["reason"])
         );
     }
     risks(&preview);
-    println!(
-        "\nTo delete exactly what is listed as delete:\n  zyvor-dhruva remove <same options> \
-         --approve {}{}",
+    say!();
+    say!("To delete exactly what is listed as delete:");
+    say!(
+        "  zyvor-dhruva remove <same options> --approve {}{}",
         removal.digest(key),
         accept_flags(&removal.plan().data_at_risk(true))
     );
 }
 
 fn show_status(status: &flow::AppStatus) {
-    println!(
+    say!(
         "applied commit: {}",
         status.applied.as_deref().unwrap_or("none")
     );
     match &status.latest {
-        Some(latest) => println!("latest run:     {} of {}", latest.status, latest.commit),
-        None => println!("latest run:     none"),
+        Some(latest) => say!("latest run:     {} of {}", latest.status, latest.commit),
+        None => say!("latest run:     none"),
     }
     if let Some(error) = status.latest.as_ref().and_then(|l| l.error.as_ref()) {
-        println!("                {error}");
+        say!("                {error}");
     }
     match &status.locked_by {
-        Some(holder) => println!("locked:         by {holder}"),
-        None => println!("locked:         no"),
+        Some(holder) => say!("locked:         by {holder}"),
+        None => say!("locked:         no"),
     }
     if status.unfinished && status.locked_by.is_none() {
-        println!("the latest run did not finish");
+        say!("the latest run did not finish");
     }
     for o in &status.objects {
         let state = match &o.state {
@@ -1040,27 +1069,27 @@ fn show_status(status: &flow::AppStatus) {
             Some(Health::Progressing(_)) => ", progressing",
             Some(Health::Failed(_)) => ", failed",
         };
-        println!("  {}  {state}{health}", o.object);
+        say!("  {}  {state}{health}", o.object);
     }
     if status.differs() {
-        println!("The cluster differs from what was recorded.");
+        say!("The cluster differs from what was recorded.");
     } else if !status.objects.is_empty() {
-        println!("The cluster matches what was recorded. Git was not read; use plan for that.");
+        say!("The cluster matches what was recorded. Git was not read; use plan for that.");
     }
 }
 
 fn show_explanation(explanation: &Explanation) {
     for line in &explanation.summary {
-        println!("{line}");
+        say!("{line}");
     }
     for finding in &explanation.findings {
-        println!("{}", finding.object);
+        say!("{}", finding.object);
         for fact in &finding.facts {
-            println!("  {fact}");
+            say!("  {fact}");
         }
     }
     if explanation.findings.is_empty() {
-        println!("nothing more to explain");
+        say!("nothing more to explain");
     }
 }
 
@@ -1069,9 +1098,9 @@ fn risks(preview: &Value) {
     let risks = preview["risks"].as_array().into_iter().flatten();
     for (i, risk) in risks.enumerate() {
         if i == 0 {
-            println!("risks:");
+            say!("risks:");
         }
-        println!(
+        say!(
             "  {:<10}{}: {}",
             text(&risk["kind"]),
             text(&risk["object"]),
@@ -1082,24 +1111,24 @@ fn risks(preview: &Value) {
 
 fn diagnosis(report: &doctor::Report) {
     if !report.known {
-        println!("no history for this application in this state namespace");
+        say!("no history for this application in this state namespace");
     }
     for finding in &report.findings {
-        println!(
+        say!(
             "{:<9}{}: {}",
             finding.severity.name(),
             finding.subject,
             finding.cause
         );
         for quote in &finding.quoted {
-            println!("         {}: {:?}", quote.field, quote.text);
+            say!("         {}: {:?}", quote.field, quote.text);
         }
-        println!("         next: {}", finding.next);
+        say!("         next: {}", finding.next);
     }
     for (object, why) in &report.unchecked {
-        println!("unknown  {object}: could not be read: {why:?}");
+        say!("unknown  {object}: could not be read: {why:?}");
     }
-    println!(
+    say!(
         "{} objects examined, {} findings",
         report.examined,
         report.findings.len()
@@ -1112,7 +1141,7 @@ async fn vm_health(namespace: &str, names: &[String], json: bool) -> Result<bool
     let mut fine = true;
     for name in names {
         let Some(found) = zyvor_dhruva::vm_health::inspect(&cluster, namespace, name).await? else {
-            eprintln!("{namespace}/{name}: no such VirtualMachine");
+            warn_line!("{namespace}/{name}: no such VirtualMachine");
             fine = false;
             continue;
         };
@@ -1121,9 +1150,9 @@ async fn vm_health(namespace: &str, names: &[String], json: bool) -> Result<bool
             let mut out = found.to_json();
             out["namespace"] = namespace.into();
             out["name"] = name.as_str().into();
-            println!("{out}");
+            emit_json(&out.to_string());
         } else {
-            println!("{namespace}/{name}  {found}");
+            emit_block(&format!("{namespace}/{name}  {found}\n"));
         }
     }
     Ok(fine)
@@ -1131,9 +1160,9 @@ async fn vm_health(namespace: &str, names: &[String], json: bool) -> Result<bool
 
 fn summary(preview: &Value) {
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    println!("commit {}", text(&preview["revision"]));
+    say!("commit {}", text(&preview["revision"]));
     if preview["removesEverything"] == true {
-        println!("WARNING: this commit removes every object");
+        say!("WARNING: this commit removes every object");
     }
     for item in preview["apply"].as_array().into_iter().flatten() {
         let owner = item.get("ownedBy").and_then(Value::as_str);
@@ -1156,13 +1185,13 @@ fn summary(preview: &Value) {
                 "  [belongs to application {owner}: apply will refuse]"
             ));
         }
-        println!(
+        say!(
             "{:<10}{}{notes}",
             text(&item["action"]),
             text(&item["object"])
         );
         for change in item["changes"].as_array().into_iter().flatten() {
-            println!(
+            say!(
                 "          {} {} {}",
                 text(&change["op"]),
                 text(&change["path"]),
@@ -1174,21 +1203,21 @@ fn summary(preview: &Value) {
         }
     }
     for item in preview["delete"].as_array().into_iter().flatten() {
-        println!("delete    {}", text(&item["object"]));
+        say!("delete    {}", text(&item["object"]));
     }
     for object in preview["leftAlone"].as_array().into_iter().flatten() {
-        println!(
+        say!(
             "release   {}  (not marked as this application's; it stays)",
             text(object)
         );
     }
     for item in preview["keep"].as_array().into_iter().flatten() {
-        println!(
+        say!(
             "keep      {}  ({})",
             text(&item["object"]),
             text(&item["reason"])
         );
     }
     risks(preview);
-    println!("{}", preview["summary"]);
+    say!("{}", preview["summary"]);
 }

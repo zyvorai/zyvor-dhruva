@@ -202,7 +202,7 @@ impl Report {
     }
 
     fn write(&self, out: &mut String) -> std::fmt::Result {
-        writeln!(out, "commit {}", self.commit)?;
+        writeln!(out, "commit {}", crate::term::line(&self.commit))?;
         if !self.compared {
             return writeln!(
                 out,
@@ -210,12 +210,13 @@ impl Report {
             );
         }
         if let Some(last) = &self.last_commit {
-            writeln!(out, "last deployment {last}")?;
+            writeln!(out, "last deployment {}", crate::term::line(last))?;
             if *last != self.commit {
                 writeln!(
                     out,
-                    "Authors of Git changes: git log {last}..{} in the repository",
-                    self.commit
+                    "Authors of Git changes: git log {}..{} in the repository",
+                    crate::term::line(last),
+                    crate::term::line(&self.commit)
                 )?;
             }
         }

@@ -3,6 +3,7 @@
 
 //! The `audit` subcommand. It reads Git and prints; it needs no cluster.
 
+use crate::term;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
@@ -101,7 +102,7 @@ impl Args {
         let drafts = draft(&report, &self.policy_prefix);
         if self.json {
             let out = as_json(&revision, &report, &drafts);
-            println!("{}", serde_json::to_string_pretty(&out)?);
+            println!("{}", term::json(&serde_json::to_string_pretty(&out)?));
         } else if self.policies {
             if drafts.is_empty() {
                 return Err("no workloads, so there is nothing to draft".into());
@@ -113,16 +114,17 @@ impl Args {
                 revision.as_str()
             );
             for draft in &drafts {
-                print!("---\n{}", draft.yaml()?);
+                print!("---\n{}", term::block(&draft.yaml()?));
             }
         } else {
             for finding in &report.findings {
-                println!(
+                let text = format!(
                     "{:<22}{}: {}",
                     finding.rule.id(),
                     finding.object,
                     finding.detail
                 );
+                println!("{}", term::line(&text));
             }
             println!(
                 "commit {}: {} objects, {} workloads, {} findings, {} audit policies drafted \
