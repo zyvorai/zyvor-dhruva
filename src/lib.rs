@@ -22,6 +22,7 @@ pub mod job;
 #[cfg(feature = "kube")]
 pub mod kube;
 pub mod mcp;
+pub mod noise;
 pub mod object;
 pub mod plain;
 pub mod plan;
