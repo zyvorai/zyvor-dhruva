@@ -21,13 +21,13 @@ const CLOUD_INIT: &[&str] = &[
     "networkDataBase64",
 ];
 
-pub(super) fn is_secret(object: &ObjectRef) -> bool {
+pub(crate) fn is_secret(object: &ObjectRef) -> bool {
     object.api_version == "v1" && object.kind == "Secret"
 }
 
 /// Holds the values themselves, so it is deliberately not `Debug`.
 #[derive(Default)]
-pub(super) struct Redactor(BTreeSet<String>);
+pub(crate) struct Redactor(BTreeSet<String>);
 
 impl Redactor {
     pub fn learn(&mut self, object: &Value) {

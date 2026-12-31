@@ -3,6 +3,15 @@
 ## Unreleased
 
 - `drift`: who changed what outside Git, and whether to adopt or revert it.
+- `status`: the applied commit, the lock, a failed run and what differs.
+- `rollback`: an earlier successful commit as a new plan, approved by digest.
+- `remove`: delete an application's own objects, previewed, by UID. Namespaces
+  and definitions are never deleted.
+- `explain`: why a plan or the last apply looks as it does, from recorded and
+  cluster evidence. No AI.
+- The history also records what each applied commit rendered to. `Summary` has a
+  `rendered` field, and there is a `removed` status and a `Container` keep
+  reason.
 - `flow`: apply only the plan that was approved; the digest also covers the live
   object's UID and generation. History is kept in a Secret.
 - The `zyvor-dhruva` command: `plan`, `apply` and `history`.

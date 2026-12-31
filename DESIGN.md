@@ -28,7 +28,8 @@ The product passes its parts in through traits.
 Git fetch at a commit, rendering, planning with redaction and a digest, one flow
 that applies only the approved plan, risk flags with a named confirmation for
 data loss, deletion limited to the previewed objects by UID, a lock per
-application, the apply engine, health rules, a Kubernetes
+application, the apply engine, health rules, status, rollback, removal,
+explanations from recorded and cluster evidence, a Kubernetes
 adapter, a command line tool and the deploy Job manifest.
 
 ## Not built, in order
@@ -37,6 +38,14 @@ adapter, a command line tool and the deploy Job manifest.
 2. The Job image and running the apply inside the cluster.
 3. Product integration.
 
+## Rollback and removal
+
+Neither is a shortcut: each is a preview and an approval by digest. A rollback
+renders an earlier applied commit again, since no manifests of earlier runs are
+kept, and refuses one that renders differently. A removal works from the
+history alone, deletes by the UID it previewed and never deletes a namespace or
+definition.
+
 ## Disks
 
 Deleting a VirtualMachine also deletes disks made from its templates, so prune
@@ -44,7 +53,8 @@ keeps VMs, volumes, namespaces and CRDs unless the object says `allow`.
 
 ## What competing with Argo CD takes
 
-None of these exist yet as a product.
+None of these exist yet as a product. The command line tool of stage 1 exists;
+its install manifest does not.
 
 | Stage | Needed |
 |---|---|

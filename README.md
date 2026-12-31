@@ -35,8 +35,8 @@ in a Secret (`--state-namespace`), and keeps the digest key in
   `--force-conflicts`.
 - `--kustomize /path/to/kustomize` renders with Kustomize.
 - An application name is up to 63 lowercase letters, digits and hyphens.
-- A commit with no manifests is refused, so the command cannot yet remove a
-  whole application.
+- A commit with no manifests is refused by `apply`. To delete an application,
+  use `remove`.
 - While an apply runs it holds a Lease, so a second apply of the same
   application is refused. If a run was killed, add `--resume`, only once you
   know it is dead. The lock covers runs that share a `--state-namespace`.
@@ -53,6 +53,56 @@ who `managedFields` says wrote them, whether Git changed them too, and suggests
 leaves in place. It changes nothing, ignores no field for you and shows no live
 value. A manager name is chosen by the client and is not an identity; the audit
 log is not read.
+
+## After an apply
+
+```sh
+zyvor-dhruva status  --app shop
+zyvor-dhruva rollback --app shop --repo https://github.com/you/repo --path deploy
+zyvor-dhruva remove  --app shop
+zyvor-dhruva explain apply --app shop
+zyvor-dhruva explain plan --app shop --repo https://github.com/you/repo --path deploy
+```
+
+`status` and `explain` only read. Give them the same `--state-namespace` as
+`apply`.
+
+**`status`** shows the commit last applied, the latest run and its error, who
+holds the lock, and each tracked object: in sync, differs (field names only),
+missing, or no longer marked as this application's. It compares the cluster with
+what was recorded, not with Git; `plan` does that. After a failed apply the
+record includes what that run tried to apply.
+
+**`rollback`** goes back to a commit that the history shows as successfully
+applied: the previous one, or `--commit`. It is a new plan against the cluster
+as it is now, with the same risks and data-loss flags, and needs `--approve`
+with its digest (and `--commit`). Pass the same `--path`, `--namespace` and
+kustomize binary as before: a commit that renders differently from what was
+applied is refused. The history keeps 20 runs.
+
+It does **not** revert data in volumes, disks and databases, anything outside
+the manifests (made by hand, by controllers or by Jobs), objects kept by their
+prune rule, or fields Git does not set.
+
+**`remove`** previews and, with `--approve`, deletes the objects the history
+tracks for an application. Git is not read.
+
+- Only objects still marked as this application's are deleted, only those
+  listed, and by UID: one replaced after the preview is left alone.
+- The prune rules apply: disks, volumes, VMs and claims stay unless their
+  `dhruva.zyvor.dev/prune` annotation says `allow`, and then each is named with
+  `--accept-data-loss`.
+- Namespaces and definitions are never deleted, as that would delete objects
+  that are not the application's. Delete them by hand after looking inside.
+- Success means the cluster accepted each deletion. Finalizers may still run.
+- What stays remains tracked, so it can be removed later.
+
+**`explain`** quotes evidence, with no AI: what the tool recorded, and the
+cluster's conditions, events, pod states and field managers. For a plan it says
+whether a field changed in Git or outside it, and who else set it. Known Secret
+values are replaced, but messages are written by programs in the cluster and may
+hold other sensitive text. A refusal before anything ran, such as a wrong
+digest, is not recorded.
 
 ## What the preview warns about
 
@@ -90,7 +140,7 @@ These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
 | `render` | Plain YAML or Kustomize, with remote bases, Helm and plugins refused; a policy for allowed kinds and namespaces |
 | `plan` | Plans a whole set in waves, with a preview that leaves out Secret values and cloud-init data, and a digest |
 | `diff`, `prune` | Three-way diff with drift; keeps anything that holds data unless it says otherwise |
-| `flow` | Joins the parts and applies only the approved plan |
+| `flow` | Joins the parts and applies only the approved plan; status, rollback, removal and explanations |
 | `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
 | `health` | Success only once the cluster has processed the change |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
@@ -126,7 +176,8 @@ The `kube` feature needs Rust 1.95 or later, and the final program chooses the
 
 [DESIGN.md](DESIGN.md) describes the whole engine and what is left to build.
 [docs/ai-roadmap.md](docs/ai-roadmap.md) lists planned AI and agent features.
-[docs/rbac.yaml](docs/rbac.yaml) is an example of the permissions a Job needs.
+[docs/rbac.yaml](docs/rbac.yaml) is an example of the permissions a Job needs,
+and of what `explain` reads besides.
 
 ## Security, contributing, licence
 

@@ -23,7 +23,12 @@ pub struct Summary {
     pub commit: String,
     pub status: String,
     pub error: Option<String>,
+    /// Of a successful apply: identifies the objects that commit rendered to.
+    pub rendered: Option<String>,
 }
+
+/// The status of a successful removal in the history.
+pub(super) const REMOVED: &str = "removed";
 
 #[derive(Debug, Clone, Default)]
 pub struct State {
@@ -33,6 +38,19 @@ pub struct State {
     pub last: Vec<Value>,
     /// Newest last.
     pub history: Vec<Summary>,
+}
+
+impl State {
+    /// The commit of the last successful apply, unless the application has
+    /// been removed since.
+    pub fn applied_commit(&self) -> Option<&str> {
+        self.history
+            .iter()
+            .rev()
+            .find(|s| s.status == "succeeded" || s.status == REMOVED)
+            .filter(|s| s.status == "succeeded")
+            .map(|s| s.commit.as_str())
+    }
 }
 
 /// An application name is used as a label value and in a Secret name, so only
@@ -140,9 +158,32 @@ impl<'a, C: Cluster> History<'a, C> {
     }
 
     /// After success the tracked set is exactly what the plan recorded.
-    pub(super) async fn settle(&self, app: &str, last: &[Value]) -> Result<(), ClusterError> {
+    pub(super) async fn settle(
+        &self,
+        app: &str,
+        last: &[Value],
+        rendered: String,
+    ) -> Result<(), ClusterError> {
         let mut state = self.load(app).await?;
         state.last = last.to_vec();
+        if let Some(entry) = state.history.last_mut() {
+            entry.rendered = Some(rendered);
+        }
+        self.save(app, &state).await
+    }
+
+    /// After a removal only what stayed is tracked, and the history says that
+    /// this was not an apply.
+    pub(super) async fn settle_removal(
+        &self,
+        app: &str,
+        last: Vec<Value>,
+    ) -> Result<(), ClusterError> {
+        let mut state = self.load(app).await?;
+        state.last = last;
+        if let Some(entry) = state.history.last_mut() {
+            entry.status = REMOVED.to_string();
+        }
         self.save(app, &state).await
     }
 
@@ -174,6 +215,7 @@ impl<C: Cluster> Store for Records<'_, '_, C> {
             commit: record.commit.as_str().to_string(),
             status: status_name(record.status).to_string(),
             error: record.error.clone(),
+            rendered: None,
         });
         let extra = state.history.len().saturating_sub(KEPT_SUMMARIES);
         state.history.drain(..extra);
@@ -246,7 +288,7 @@ fn encode(app: &str, state: &State) -> Value {
     let history: Vec<Value> = state
         .history
         .iter()
-        .map(|s| json!([s.commit, s.status, s.error]))
+        .map(|s| json!([s.commit, s.status, s.error, s.rendered]))
         .collect();
     json!({"version": 1, "app": app, "record": record, "last": state.last, "history": history})
 }
@@ -304,6 +346,7 @@ fn decode(v: &Value) -> Option<State> {
                 commit: text(&s[0])?,
                 status: text(&s[1])?,
                 error: text(&s[2]),
+                rendered: text(&s[3]),
             })
         })
         .collect::<Option<Vec<_>>>()?;

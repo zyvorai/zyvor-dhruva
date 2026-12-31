@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 //! Deploy a Git commit: `plan`, review, then `apply --approve <digest>`.
+//! `rollback` and `remove` are approved the same way; `status` and `explain`
+//! only read.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -10,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
-use zyvor_dhruva::engine::{CancelToken, Clock, Options, Status};
-use zyvor_dhruva::flow::{self, Approval, Deployment, History};
+use zyvor_dhruva::engine::{CancelToken, Clock, Options, Record, Status};
+use zyvor_dhruva::flow::{self, Approval, Deployment, Explanation, History, ObjectState, Removal};
+use zyvor_dhruva::health::Health;
 use zyvor_dhruva::kube::KubeCluster;
 use zyvor_dhruva::plan::{DigestKey, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
@@ -28,6 +31,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Command {
     /// Show what applying a commit would do, and its digest.
     Plan {
@@ -43,24 +47,39 @@ enum Command {
         target: Target,
         #[arg(long)]
         approve: String,
-        /// Seconds allowed for each wave to become healthy.
+        #[command(flatten)]
+        run: Run,
+    },
+    /// Go back to a commit that was applied before. Without `--approve` it only
+    /// shows the plan.
+    Rollback {
+        #[command(flatten)]
+        target: Target,
+        /// The digest of the rollback plan. Needs `--commit`.
+        #[arg(long, requires = "commit")]
+        approve: Option<String>,
+        #[command(flatten)]
+        run: Run,
+    },
+    /// Delete an application's objects. Without `--approve` it only shows what
+    /// would be deleted. Git is not read.
+    Remove {
+        #[command(flatten)]
+        state: AppState,
+        /// The digest of the removal preview.
+        #[arg(long)]
+        approve: Option<String>,
+        /// File holding the digest key; created on first use.
+        #[arg(long, env = "ZYVOR_DHRUVA_KEY_FILE")]
+        key_file: Option<PathBuf>,
+        /// Seconds allowed for each call to the cluster.
         #[arg(long, default_value_t = 300)]
         timeout: u64,
-        /// Keep objects that left Git.
-        #[arg(long)]
-        no_prune: bool,
-        /// Take over existing objects that no application owns.
-        #[arg(long)]
-        adopt: bool,
-        /// Take back fields that another tool or person has since set. The
-        /// plan lists them as changes.
-        #[arg(long)]
-        force_conflicts: bool,
         /// Continue although an earlier run is still marked as running.
         #[arg(long)]
         resume: bool,
-        /// An object whose data may be destroyed, as the plan names it. Give it
-        /// once for each.
+        /// An object whose data may be destroyed, as the preview names it. Give
+        /// it once for each.
         #[arg(long, value_name = "OBJECT")]
         accept_data_loss: Vec<String>,
     },
@@ -73,13 +92,70 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show what is applied and whether the cluster still matches it.
+    Status {
+        #[command(flatten)]
+        state: AppState,
+    },
+    /// Say why a plan, or the last apply, looks the way it does.
+    Explain {
+        #[command(subcommand)]
+        what: Explain,
+    },
     /// List the deployments of an application.
     History {
-        #[arg(long)]
-        app: String,
-        #[arg(long, default_value = "default")]
-        state_namespace: String,
+        #[command(flatten)]
+        state: AppState,
     },
+}
+
+#[derive(Subcommand)]
+// Parsed once, so the size difference costs nothing.
+#[allow(clippy::large_enum_variant)]
+enum Explain {
+    /// Why each object would be created, changed, deleted or kept.
+    Plan {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Why the last apply or removal failed, or what is unwell since.
+    Apply {
+        #[command(flatten)]
+        state: AppState,
+    },
+}
+
+#[derive(Args)]
+struct AppState {
+    #[arg(long)]
+    app: String,
+    /// Where the history Secret is kept.
+    #[arg(long, default_value = "default")]
+    state_namespace: String,
+}
+
+#[derive(Args)]
+struct Run {
+    /// Seconds allowed for each wave to become healthy.
+    #[arg(long, default_value_t = 300)]
+    timeout: u64,
+    /// Keep objects that left Git.
+    #[arg(long)]
+    no_prune: bool,
+    /// Take over existing objects that no application owns.
+    #[arg(long)]
+    adopt: bool,
+    /// Take back fields that another tool or person has since set. The plan
+    /// lists them as changes.
+    #[arg(long)]
+    force_conflicts: bool,
+    /// Continue although an earlier run is still marked as running.
+    #[arg(long)]
+    resume: bool,
+    /// An object whose data may be destroyed, as the plan names it. Give it
+    /// once for each.
+    #[arg(long, value_name = "OBJECT")]
+    accept_data_loss: Vec<String>,
 }
 
 #[derive(Args)]
@@ -255,11 +331,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 println!("{}", serde_json::to_string_pretty(&preview)?);
             } else {
                 summary(&preview);
-                let accept: String = plan
-                    .data_at_risk(true)
-                    .iter()
-                    .map(|object| format!(" --accept-data-loss {object}"))
-                    .collect();
+                let accept = accept_flags(&plan.data_at_risk(true));
                 println!(
                     "\nTo apply exactly this:\n  zyvor-dhruva apply <same options> \
                      --commit {} --approve {}{accept}",
@@ -272,32 +344,80 @@ async fn run(command: Command) -> Result<bool, Failure> {
         Command::Apply {
             target,
             approve,
+            run,
+        } => apply(target, &approve, run, false).await,
+        // `--approve` requires `--commit`, so the target cannot move.
+        Command::Rollback {
+            target,
+            approve: Some(approve),
+            run,
+        } => apply(target, &approve, run, true).await,
+        Command::Rollback {
+            mut target,
+            approve: None,
+            ..
+        } => {
+            let key = key(target.key_file.clone())?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let commit = flow::rollback_target(&state, target.commit.as_deref())?;
+            target.commit = Some(commit.as_str().to_string());
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let plan = flow::rollback_plan(&cluster, &deployment, &state).await?;
+            let unverified = state
+                .history
+                .iter()
+                .rev()
+                .find(|s| s.status == "succeeded" && s.commit == commit.as_str())
+                .is_some_and(|s| s.rendered.is_none());
+            println!(
+                "ROLLBACK from {} to {}",
+                state.applied_commit().unwrap_or("(nothing applied)"),
+                commit.as_str()
+            );
+            if unverified {
+                println!(
+                    "note: this deployment predates render records, so it cannot be \
+                     checked that these are the objects applied then"
+                );
+            }
+            summary(&plan.preview(&key));
+            println!("A rollback does not revert:");
+            for item in flow::NOT_REVERTED {
+                println!("  - {item}");
+            }
+            println!(
+                "\nTo roll back exactly this:\n  zyvor-dhruva rollback <same options> \
+                 --commit {} --approve {}{}",
+                commit.as_str(),
+                plan.digest(&key),
+                accept_flags(&plan.data_at_risk(true))
+            );
+            Ok(true)
+        }
+        Command::Remove {
+            state,
+            approve,
+            key_file,
             timeout,
-            no_prune,
-            adopt,
-            force_conflicts,
             resume,
             accept_data_loss,
         } => {
-            let key = key(target.key_file.clone())?;
-            let (revision, yaml) = rendered(&target)?;
-            let deployment = deployment(&target, revision, &yaml)?;
-            let mut cluster = cluster().await?;
-            if force_conflicts {
-                cluster = cluster.force_conflicts();
-            }
-            let history = History::new(&cluster, &target.state_namespace);
-            let cancel = CancelToken::new();
-            let on_interrupt = cancel.clone();
-            tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    on_interrupt.cancel();
-                }
-            });
+            let key = key(key_file)?;
+            let cluster = cluster().await?;
+            let history = History::new(&cluster, &state.state_namespace);
+            let Some(approve) = approve else {
+                let loaded = history.load(&state.app).await?;
+                let removal = flow::removal(&cluster, &state.app, &loaded).await?;
+                show_removal(&removal, &key);
+                return Ok(true);
+            };
+            let cancel = cancel_on_interrupt();
             let options = Options {
                 timeout: Duration::from_secs(timeout),
-                prune: !no_prune,
-                adopt_unowned: adopt,
                 ..Options::default()
             };
             let approval = Approval {
@@ -306,28 +426,19 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 resume,
                 accept_data_loss: &accept_data_loss,
             };
-            let record = flow::apply(
+            let record = flow::remove(
                 &cluster,
                 &Tokio(Instant::now()),
                 &history,
-                &deployment,
+                &state.app,
                 approval,
                 options,
                 &cancel,
             )
             .await?;
-            for result in &record.results {
-                println!("{:?}\t{}", result.action, result.object);
-                if let Some(message) = &result.message {
-                    println!("\t{message}");
-                }
-            }
-            println!("{:?}", record.status);
-            if let Some(error) = &record.error {
-                println!("{error}");
-                if !force_conflicts && error.contains("conflict with") {
-                    println!("To overwrite what was changed outside Git, add --force-conflicts.");
-                }
+            report(&record);
+            if record.status == Status::Succeeded {
+                println!("Deletion was accepted by the cluster; finalizers may still be running.");
             }
             Ok(record.status == Status::Succeeded)
         }
@@ -346,18 +457,239 @@ async fn run(command: Command) -> Result<bool, Failure> {
             }
             Ok(true)
         }
-        Command::History {
-            app,
-            state_namespace,
+        Command::Status { state } => {
+            let cluster = cluster().await?;
+            let history = History::new(&cluster, &state.state_namespace);
+            show_status(&flow::status(&cluster, &history, &state.app).await?);
+            Ok(true)
+        }
+        Command::Explain {
+            what: Explain::Plan { target },
+        } => {
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let (_, explanation) = flow::explain_plan(&cluster, &deployment, &state).await?;
+            show_explanation(&explanation);
+            Ok(true)
+        }
+        Command::Explain {
+            what: Explain::Apply { state },
         } => {
             let cluster = cluster().await?;
-            let state = History::new(&cluster, state_namespace).load(&app).await?;
+            let loaded = History::new(&cluster, &state.state_namespace)
+                .load(&state.app)
+                .await?;
+            show_explanation(&flow::explain_apply(&cluster, &loaded).await?);
+            Ok(true)
+        }
+        Command::History { state } => {
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, state.state_namespace)
+                .load(&state.app)
+                .await?;
             for entry in &state.history {
                 let error = entry.error.as_deref().unwrap_or("");
                 println!("{}  {}  {error}", entry.commit, entry.status);
             }
             Ok(true)
         }
+    }
+}
+
+fn cancel_on_interrupt() -> CancelToken {
+    let cancel = CancelToken::new();
+    let on_interrupt = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            on_interrupt.cancel();
+        }
+    });
+    cancel
+}
+
+/// An approved apply, or rollback.
+async fn apply(target: Target, approve: &str, run: Run, back: bool) -> Result<bool, Failure> {
+    let key = key(target.key_file.clone())?;
+    let (revision, yaml) = rendered(&target)?;
+    let deployment = deployment(&target, revision, &yaml)?;
+    let mut cluster = cluster().await?;
+    if run.force_conflicts {
+        cluster = cluster.force_conflicts();
+    }
+    let history = History::new(&cluster, &target.state_namespace);
+    let cancel = cancel_on_interrupt();
+    let options = Options {
+        timeout: Duration::from_secs(run.timeout),
+        prune: !run.no_prune,
+        adopt_unowned: run.adopt,
+        ..Options::default()
+    };
+    let approval = Approval {
+        digest: approve,
+        key: &key,
+        resume: run.resume,
+        accept_data_loss: &run.accept_data_loss,
+    };
+    let clock = Tokio(Instant::now());
+    let record = if back {
+        flow::rollback(
+            &cluster,
+            &clock,
+            &history,
+            &deployment,
+            approval,
+            options,
+            &cancel,
+        )
+        .await?
+    } else {
+        flow::apply(
+            &cluster,
+            &clock,
+            &history,
+            &deployment,
+            approval,
+            options,
+            &cancel,
+        )
+        .await?
+    };
+    report(&record);
+    if let Some(error) = &record.error {
+        if !run.force_conflicts && error.contains("conflict with") {
+            println!("To overwrite what was changed outside Git, add --force-conflicts.");
+        }
+        println!(
+            "To see why: zyvor-dhruva explain apply --app {} --state-namespace {}",
+            target.app, target.state_namespace
+        );
+    }
+    Ok(record.status == Status::Succeeded)
+}
+
+fn report(record: &Record) {
+    for result in &record.results {
+        println!("{:?}\t{}", result.action, result.object);
+        if let Some(message) = &result.message {
+            println!("\t{message}");
+        }
+    }
+    println!("{:?}", record.status);
+    if let Some(error) = &record.error {
+        println!("{error}");
+    }
+}
+
+fn accept_flags(objects: &[String]) -> String {
+    objects
+        .iter()
+        .map(|object| format!(" --accept-data-loss {object}"))
+        .collect()
+}
+
+fn show_removal(removal: &Removal, key: &DigestKey) {
+    let preview = removal.plan().preview(key);
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    println!("REMOVE: nothing has been changed yet");
+    for item in preview["delete"].as_array().into_iter().flatten() {
+        println!("delete    {}", text(&item["object"]));
+    }
+    for object in preview["leftAlone"].as_array().into_iter().flatten() {
+        println!(
+            "release   {}  (not marked as this application's; it stays)",
+            text(object)
+        );
+    }
+    for item in preview["keep"].as_array().into_iter().flatten() {
+        println!(
+            "keep      {}  ({})",
+            text(&item["object"]),
+            text(&item["reason"])
+        );
+    }
+    risks(&preview);
+    println!(
+        "\nTo delete exactly what is listed as delete:\n  zyvor-dhruva remove <same options> \
+         --approve {}{}",
+        removal.digest(key),
+        accept_flags(&removal.plan().data_at_risk(true))
+    );
+}
+
+fn show_status(status: &flow::AppStatus) {
+    println!(
+        "applied commit: {}",
+        status.applied.as_deref().unwrap_or("none")
+    );
+    match &status.latest {
+        Some(latest) => println!("latest run:     {} of {}", latest.status, latest.commit),
+        None => println!("latest run:     none"),
+    }
+    if let Some(error) = status.latest.as_ref().and_then(|l| l.error.as_ref()) {
+        println!("                {error}");
+    }
+    match &status.locked_by {
+        Some(holder) => println!("locked:         by {holder}"),
+        None => println!("locked:         no"),
+    }
+    if status.unfinished && status.locked_by.is_none() {
+        println!("the latest run did not finish");
+    }
+    for o in &status.objects {
+        let state = match &o.state {
+            ObjectState::InSync => "in sync".to_string(),
+            ObjectState::Differs(paths) => format!("differs: {}", paths.join(", ")),
+            ObjectState::Missing => "missing".into(),
+            ObjectState::NotOwned => "not marked as this application's".into(),
+            ObjectState::NotDeleted => "left Git or was to be removed; still there".into(),
+        };
+        let health = match &o.health {
+            None => "",
+            Some(Health::Healthy) => ", healthy",
+            Some(Health::Progressing(_)) => ", progressing",
+            Some(Health::Failed(_)) => ", failed",
+        };
+        println!("  {}  {state}{health}", o.object);
+    }
+    if status.differs() {
+        println!("The cluster differs from what was recorded.");
+    } else if !status.objects.is_empty() {
+        println!("The cluster matches what was recorded. Git was not read; use plan for that.");
+    }
+}
+
+fn show_explanation(explanation: &Explanation) {
+    for line in &explanation.summary {
+        println!("{line}");
+    }
+    for finding in &explanation.findings {
+        println!("{}", finding.object);
+        for fact in &finding.facts {
+            println!("  {fact}");
+        }
+    }
+    if explanation.findings.is_empty() {
+        println!("nothing more to explain");
+    }
+}
+
+fn risks(preview: &Value) {
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let risks = preview["risks"].as_array().into_iter().flatten();
+    for (i, risk) in risks.enumerate() {
+        if i == 0 {
+            println!("risks:");
+        }
+        println!(
+            "  {:<10}{}: {}",
+            text(&risk["kind"]),
+            text(&risk["object"]),
+            text(&risk["reason"])
+        );
     }
 }
 
@@ -421,17 +753,6 @@ fn summary(preview: &Value) {
             text(&item["reason"])
         );
     }
-    let risks = preview["risks"].as_array().into_iter().flatten();
-    for (i, risk) in risks.enumerate() {
-        if i == 0 {
-            println!("risks:");
-        }
-        println!(
-            "  {:<10}{}: {}",
-            text(&risk["kind"]),
-            text(&risk["object"]),
-            text(&risk["reason"])
-        );
-    }
+    risks(preview);
     println!("{}", preview["summary"]);
 }
