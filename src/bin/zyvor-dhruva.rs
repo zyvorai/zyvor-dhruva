@@ -16,6 +16,7 @@ use zyvor_dhruva::engine::{CancelToken, Clock, Options, Record, Status};
 use zyvor_dhruva::flow::{self, Approval, Deployment, Explanation, History, ObjectState, Removal};
 use zyvor_dhruva::health::Health;
 use zyvor_dhruva::kube::KubeCluster;
+use zyvor_dhruva::mcp;
 use zyvor_dhruva::plan::{DigestKey, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
 use zyvor_dhruva::source;
@@ -102,6 +103,17 @@ enum Command {
         #[command(subcommand)]
         what: Explain,
     },
+    /// Serve the Model Context Protocol on standard input and output, for an
+    /// agent to read. It cannot approve or change anything.
+    Mcp {
+        /// JSON file naming the applications the agent may ask about.
+        #[arg(long)]
+        config: PathBuf,
+        /// Also send the free text of cluster messages, which may hold secrets
+        /// this tool does not know.
+        #[arg(long)]
+        cluster_messages: bool,
+    },
     /// List the deployments of an application.
     History {
         #[command(flatten)]
@@ -158,7 +170,7 @@ struct Run {
     accept_data_loss: Vec<String>,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct Target {
     #[arg(long)]
     app: String,
@@ -486,6 +498,10 @@ async fn run(command: Command) -> Result<bool, Failure> {
             show_explanation(&flow::explain_apply(&cluster, &loaded).await?);
             Ok(true)
         }
+        Command::Mcp {
+            config,
+            cluster_messages,
+        } => serve(config, cluster_messages).await,
         Command::History { state } => {
             let cluster = cluster().await?;
             let state = History::new(&cluster, state.state_namespace)
@@ -496,6 +512,130 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 println!("{}  {}  {error}", entry.commit, entry.status);
             }
             Ok(true)
+        }
+    }
+}
+
+/// The applications of an MCP configuration file.
+struct Configured(Vec<Target>);
+
+impl Configured {
+    /// `{"apps": [{"app": "shop", "repo": "...", ...}]}`, with the names of the
+    /// command's options in camel case. Unknown names are refused.
+    fn read(path: &std::path::Path) -> Result<Self, Failure> {
+        let value: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        let apps = value["apps"]
+            .as_array()
+            .filter(|_| value.as_object().is_some_and(|o| o.len() == 1))
+            .ok_or("the configuration is an object with only a list `apps`")?;
+        apps.iter()
+            .map(configured)
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+}
+
+fn configured(value: &Value) -> Result<Target, Failure> {
+    let mut target = Target {
+        app: String::new(),
+        repo: String::new(),
+        reference: "main".into(),
+        commit: None,
+        path: ".".into(),
+        kustomize: None,
+        namespace: "default".into(),
+        allow_namespace: Vec::new(),
+        allow_kind: Vec::new(),
+        allow_cluster_kind: Vec::new(),
+        state_namespace: "default".into(),
+        key_file: None,
+        allow_file: false,
+    };
+    for (name, value) in value.as_object().ok_or("each application is an object")? {
+        let wrong = || format!("`{name}` is unknown or has the wrong type");
+        let text = || value.as_str().map(str::to_string).ok_or_else(wrong);
+        let list = || {
+            value
+                .as_array()
+                .and_then(|l| l.iter().map(|v| v.as_str().map(str::to_string)).collect())
+                .ok_or_else(wrong)
+        };
+        match name.as_str() {
+            "app" => target.app = text()?,
+            "repo" => target.repo = text()?,
+            "ref" => target.reference = text()?,
+            "path" => target.path = text()?,
+            "kustomize" => target.kustomize = Some(text()?.into()),
+            "namespace" => target.namespace = text()?,
+            "allowNamespace" => target.allow_namespace = list()?,
+            "allowKind" => target.allow_kind = list()?,
+            "allowClusterKind" => target.allow_cluster_kind = list()?,
+            "stateNamespace" => target.state_namespace = text()?,
+            _ => return Err(wrong().into()),
+        }
+    }
+    if target.app.is_empty() || target.repo.is_empty() {
+        return Err("each application needs `app` and `repo`".into());
+    }
+    Ok(target)
+}
+
+impl mcp::Source for Configured {
+    fn apps(&self) -> Vec<mcp::App> {
+        self.0
+            .iter()
+            .map(|t| mcp::App {
+                name: t.app.clone(),
+                state_namespace: t.state_namespace.clone(),
+            })
+            .collect()
+    }
+
+    fn render(&self, app: &str, commit: Option<&Revision>) -> Result<mcp::Rendered, String> {
+        let found = self.0.iter().find(|t| t.app == app);
+        let mut target = found.ok_or("not a configured application")?.clone();
+        target.commit = commit.map(|c| c.as_str().to_string());
+        let (revision, yaml) = rendered(&target).map_err(|e| e.to_string())?;
+        let made = deployment(&target, revision.clone(), &yaml).map_err(|e| e.to_string())?;
+        let (plan_options, policy) = (made.plan_options, made.policy);
+        Ok(mcp::Rendered {
+            revision,
+            yaml,
+            plan_options,
+            policy,
+        })
+    }
+}
+
+/// One request per line, one answer per line. Standard output carries nothing
+/// else; what was asked is logged to standard error.
+async fn serve(config: PathBuf, cluster_messages: bool) -> Result<bool, Failure> {
+    use std::io::BufRead;
+    let source = Configured::read(&config)?;
+    let mut server = mcp::Server::new(cluster().await?, source);
+    if cluster_messages {
+        server = server.with_cluster_messages();
+    }
+    let mut input = std::io::stdin().lock();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        // Never more than a request may be, and one byte to tell that it was.
+        let limit = mcp::MAX_REQUEST as u64 + 1;
+        if (&mut input).take(limit).read_until(b'\n', &mut line)? == 0 {
+            return Ok(true);
+        }
+        if line.len() > mcp::MAX_REQUEST {
+            return Err("a request is too large".into());
+        }
+        let text = String::from_utf8_lossy(&line);
+        if text.trim().is_empty() {
+            continue;
+        }
+        let mut log = |message: &str| eprintln!("mcp: {message}");
+        if let Some(answer) = server.handle(text.trim(), &mut log).await {
+            println!("{answer}");
+            std::io::stdout().flush()?;
         }
     }
 }

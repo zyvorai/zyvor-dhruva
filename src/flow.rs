@@ -24,6 +24,7 @@ use crate::revision::Revision;
 
 use lock::Lock;
 
+pub(crate) use explain::explain_latest;
 pub use explain::{explain_apply, explain_plan, Explanation, Finding};
 pub use remove::{removal, remove, Removal};
 pub use rollback::{rollback, rollback_plan, rollback_target, NOT_REVERTED};
