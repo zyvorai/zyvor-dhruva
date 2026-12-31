@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Output: control and invisible characters in text from a repository or a
+  cluster are shown escaped, and suggested command arguments are quoted.
 - `drift`: who changed what outside Git, and whether to adopt or revert it.
 - `zyvor-dhruva mcp`: a read-only Model Context Protocol server over standard
   input and output, with no tool that approves or changes anything.

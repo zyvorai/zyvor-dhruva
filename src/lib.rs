@@ -33,6 +33,7 @@ pub mod render;
 pub mod revision;
 #[cfg(unix)]
 pub mod source;
+pub mod term;
 pub mod timeline;
 pub mod upgrade;
 pub mod vm_health;
