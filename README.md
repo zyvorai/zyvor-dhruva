@@ -63,6 +63,24 @@ needs `list` on `events` in those namespaces. An event shown with a deployment
 began during it or within `--window` seconds after: **correlation by time, not
 cause**. Kubernetes keeps events only briefly, one hour by default.
 
+## Importing a running VM
+
+```sh
+zyvor-dhruva import-vm db -n shop > vms/db.yaml
+```
+
+`import-vm` reads a KubeVirt `VirtualMachine` and prints it without what the
+server and deployment tools wrote on it. It changes nothing in the cluster.
+Read the file before you commit it. It is refused, not written, when:
+
+- a controller owns the VM;
+- a label, annotation or cloud-init field looks like a credential, or the data
+  is base64 and cannot be checked;
+- cloud-init data is written inline (`--allow-inline-user-data` accepts it);
+- a field holds characters that cannot be seen.
+
+The check for credentials is by shape, so it cannot be complete.
+
 ## After an apply
 
 ```sh
