@@ -9,6 +9,9 @@
   downtime, data loss or privilege, through a program you choose. It is sent no
   values, and it changes nothing the rules say. Example programs for Ollama and
   the Anthropic API are in `examples/model/`.
+- `dhruva ask`: a model turns a question into one of a few read-only queries,
+  which runs with your credentials and prints what was read. The model is sent
+  the question and application names only, and cannot change anything.
 - `dhruva lint`: checks the KubeVirt machines and cloud-init data of one
   commit for passwords and keys, SSH password login, containerDisks, missing
   sizes and contradicting run settings, without showing what it found.
