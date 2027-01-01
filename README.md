@@ -161,9 +161,6 @@ if let Change::Update(fields) = diff(Some(&last), &new, Some(&live)) {
 ```
 
 `diff` returns raw values. Show users the preview from `plan`, which removes
-Secret values.
-
-`diff` returns raw values. Show users the preview from `plan`, which removes
 Secret values. The modules are listed in the [guide](docs/guide.md#modules).
 
 ```sh
