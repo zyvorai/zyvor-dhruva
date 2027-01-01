@@ -18,6 +18,7 @@ use zyvor_dhruva::doctor;
 use zyvor_dhruva::engine::{CancelToken, Clock, Options, Record, Status};
 use zyvor_dhruva::flow::{self, Approval, Deployment, Explanation, History, ObjectState, Removal};
 use zyvor_dhruva::health::Health;
+use zyvor_dhruva::incident;
 use zyvor_dhruva::kube::KubeCluster;
 use zyvor_dhruva::mcp;
 use zyvor_dhruva::noise;
@@ -248,6 +249,21 @@ enum Command {
         all: bool,
         #[arg(long)]
         json: bool,
+    },
+    /// Draft an incident report in Markdown, for a person to finish and
+    /// publish. Changes nothing in the cluster and sends nothing anywhere.
+    Incident {
+        #[command(flatten)]
+        state: AppState,
+        /// Seconds after a deployment in which an event is shown with it.
+        #[arg(long, default_value_t = 900)]
+        window: u64,
+        /// Include normal events too, not only warnings.
+        #[arg(long)]
+        all: bool,
+        /// Write to this new file instead of standard output.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
     },
     /// Explain why a deployment or deletion is stuck. Changes nothing.
     Doctor {
@@ -810,6 +826,12 @@ async fn run(command: Command) -> Result<bool, Failure> {
             }
             Ok(true)
         }
+        Command::Incident {
+            state,
+            window,
+            all,
+            out,
+        } => incident_draft(state, window, all, out).await,
         Command::Doctor {
             app,
             state_namespace,
@@ -834,6 +856,49 @@ async fn run(command: Command) -> Result<bool, Failure> {
             Ok(report.clear() && (report.known || !extra.is_empty()))
         }
     }
+}
+
+/// Reads the history, events, status and evidence, and drafts a report.
+async fn incident_draft(
+    app: AppState,
+    window: u64,
+    all: bool,
+    out: Option<PathBuf>,
+) -> Result<bool, Failure> {
+    let client = kube::Client::try_default().await?;
+    let cluster = KubeCluster::new(client.clone());
+    let history = History::new(&cluster, &app.state_namespace);
+    let state = history.load(&app.app).await?;
+    let options = timeline::Options { window, all };
+    let found = timeline::timeline(&KubeEvents::new(client), &app.app, &state, options).await;
+    // A part that cannot be read is said in the draft, not a reason to stop.
+    let status = flow::status(&cluster, &history, &app.app).await;
+    let explanation = flow::explain_apply(&cluster, &state).await;
+    let text = incident::draft(&incident::Evidence {
+        timeline: &found,
+        status: status.as_ref().map_err(ToString::to_string),
+        explanation: explanation.as_ref().map_err(ToString::to_string),
+        window,
+        made_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs(),
+    });
+    match out {
+        Some(path) => {
+            use std::os::unix::fs::OpenOptionsExt;
+            // Never over an existing file, which may have been edited.
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .and_then(|mut file| file.write_all(text.as_bytes()))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            warn_line!("wrote {}", path.display());
+        }
+        None => emit_block(&text),
+    }
+    Ok(true)
 }
 
 /// The applications of an MCP configuration file.

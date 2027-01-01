@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `incident`: a Markdown draft of an incident report from the timeline, history,
+  status and explanation. No model, and nothing is published.
 - `dhruva console`: a read-only web console with applications, objects,
   history, plan, drift and explanations, in light and dark.
 - The command is now `dhruva` (was `zyvor-dhruva`). The library, field manager,

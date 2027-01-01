@@ -13,6 +13,7 @@ dhruva apply --app shop --repo https://github.com/you/repo --path deploy \
   --commit <commit from the plan> --approve <digest from the plan>
 dhruva history --app shop
 dhruva timeline --app shop
+dhruva incident --app shop
 
 dhruva vm-health --namespace shop db
 ```
@@ -55,6 +56,26 @@ objects (`--all` for every event, `--json` for tools). It changes nothing and
 needs `list` on `events` in those namespaces. An event shown with a deployment
 began during it or within `--window` seconds after: **correlation by time, not
 cause**. Kubernetes keeps events only briefly, one hour by default.
+
+## Incident report draft
+
+```sh
+dhruva incident --app shop --out incident.md   # or to standard output
+```
+
+`incident` puts the timeline, deployment history, current status and the
+evidence of `explain apply` into one Markdown draft, by fixed rules and without
+a model. It leaves impact, root cause and follow-up actions for you to write, and
+labels events beside a deployment as **correlation, not cause**. It changes
+nothing in the cluster and publishes nothing; `--out` creates a new file that
+only you can read, and never overwrites one. `--window` and `--all` work as for
+`timeline`. It needs what `status`, `explain` and `timeline` need, and says in
+the draft what it could not read.
+
+Text from Git and the cluster is quoted as code, so it cannot add Markdown or
+HTML, and text that looks like a credential is withheld. That cannot recognise
+every secret, and the draft holds object names and cluster messages: read it
+before you share it.
 
 ## Importing a running VM
 
@@ -287,4 +308,5 @@ that an upgrade is safe.
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
 | `job` | The manifest of the Job a deployment runs in |
 | `timeline` | Deployments and Kubernetes events in order of time |
+| `incident` | A Markdown draft of an incident report, for a person to finish and publish |
 | `depmap` | What depends on what, from owner and object references (`dhruva map`) |
