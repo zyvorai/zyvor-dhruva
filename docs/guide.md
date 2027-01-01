@@ -306,6 +306,34 @@ rules, changes nothing, and exits with failure if a VM needs attention. It needs
 fields, `controllerrevisions` (group `apps`). The rules follow the KubeVirt 1.10
 source and have not been tried on a real KubeVirt cluster.
 
+## Live migration
+
+```sh
+dhruva vm-migratable db -n shop
+dhruva explain migration db-migration-x7k2 -n shop
+```
+
+`vm-migratable` answers **can live migrate**, **cannot** or **uncertain**, with
+the reasons. It reads KubeVirt's `LiveMigratable` condition, the access modes of
+the volume claims, host devices and GPUs, and which other nodes are ready,
+schedulable and match the node selector and taints. It exits with success only
+when every VM can. A "can" is not a promise: free capacity, CPU compatibility,
+networks and quotas are not checked. Affinity rules are not evaluated, so they
+make the answer uncertain.
+
+`explain migration` takes the name of a `VirtualMachineInstanceMigration` and
+quotes its conditions, the recorded failure reason, its warning events and its
+target pod. Events, target pods and old migrations do not stay long; when what
+is left does not settle the cause, it says so.
+
+Neither starts, cancels or changes a migration, and neither reads Secrets. They
+need `get` on `virtualmachines`, `virtualmachineinstances`,
+`virtualmachineinstancemigrations` and `persistentvolumeclaims`, and `list` on
+`events`, `pods` and `nodes` (see [rbac.yaml](rbac.yaml)). Messages
+quoted from the cluster are written by programs and may hold sensitive text.
+The rules follow the KubeVirt 1.10 source. `vm-migratable` has been tried on a
+one-node cluster only, and `explain migration` on no real migration.
+
 ## Before a Kubernetes upgrade
 
 ```sh
@@ -329,6 +357,7 @@ that an upgrade is safe.
 
 | Module | Does |
 |---|---|
+| `vm_migration` | Whether a KubeVirt VM can live migrate, and why a migration failed |
 | `data_loss` | Disks, claims and snapshots a plan would destroy or orphan |
 | `audit` | Audits one commit and drafts audit-only policies |
 | `source` | Resolves a branch or tag to a commit and fetches exactly that, treating the repository as hostile |

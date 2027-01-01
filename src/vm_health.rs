@@ -480,11 +480,11 @@ fn by_name(list: &[Value]) -> Option<BTreeMap<&str, &Value>> {
     (map.len() == list.len()).then_some(map)
 }
 
-fn text<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
     value.pointer(pointer).and_then(Value::as_str)
 }
 
-fn conditions(object: &Value) -> impl Iterator<Item = &Value> {
+pub(crate) fn conditions(object: &Value) -> impl Iterator<Item = &Value> {
     object
         .pointer("/status/conditions")
         .and_then(Value::as_array)
@@ -492,7 +492,7 @@ fn conditions(object: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-fn condition<'a>(object: &'a Value, kind: &str, status: &str) -> Option<&'a Value> {
+pub(crate) fn condition<'a>(object: &'a Value, kind: &str, status: &str) -> Option<&'a Value> {
     conditions(object).find(|c| c["type"] == kind && c["status"] == status)
 }
 
@@ -501,7 +501,7 @@ fn condition_is(object: &Value, kind: &str, status: &str) -> bool {
 }
 
 /// Cluster text made safe to print: one line of limited length.
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     // Also the invisible characters that reorder what a terminal shows.
     let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let mut chars = text

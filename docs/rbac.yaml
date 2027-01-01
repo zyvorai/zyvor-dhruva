@@ -143,3 +143,35 @@ rules:
   - apiGroups: ["snapshot.storage.k8s.io"]
     resources: ["volumesnapshotcontents"]
     verbs: ["get"]
+---
+# Optional, for whoever runs `vm-migratable` and `explain migration`. All of it
+# only reads; no rule lets anyone start a migration. Bind it to a person or
+# group.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: zyvor-dhruva-migration
+  namespace: my-app
+rules:
+  - apiGroups: ["kubevirt.io"]
+    resources:
+      - virtualmachines
+      - virtualmachineinstances
+      - virtualmachineinstancemigrations
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events", "pods"]
+    verbs: ["list"]
+---
+# Nodes belong to no namespace. Without this the answer is "uncertain".
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: zyvor-dhruva-nodes
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]

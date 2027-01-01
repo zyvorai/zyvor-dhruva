@@ -29,6 +29,7 @@ use zyvor_dhruva::source;
 use zyvor_dhruva::term;
 use zyvor_dhruva::timeline::{self, KubeEvents};
 use zyvor_dhruva::upgrade::{self, Release};
+use zyvor_dhruva::vm_migration;
 use zyvor_dhruva::{Cluster, ObjectRef, Revision};
 
 /// Prints one line. Text from a repository or a cluster cannot add another.
@@ -212,6 +213,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Say whether VMs can live migrate, and why not. Starts no migration.
+    VmMigratable {
+        #[arg(required = true)]
+        names: Vec<String>,
+        #[arg(long, short = 'n', default_value = "default")]
+        namespace: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Write a running VM as a manifest to commit to Git. Changes nothing.
     ImportVm {
         name: String,
@@ -304,6 +314,14 @@ enum Explain {
     Apply {
         #[command(flatten)]
         state: AppState,
+    },
+    /// Why a `VirtualMachineInstanceMigration` failed, or where it stands.
+    Migration {
+        name: String,
+        #[arg(long, short = 'n', default_value = "default")]
+        namespace: String,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -720,6 +738,14 @@ async fn run(command: Command) -> Result<bool, Failure> {
             tls_cert,
             tls_key,
         } => web(config, listen, token_file, tls_cert.zip(tls_key)).await,
+        Command::Explain {
+            what:
+                Explain::Migration {
+                    name,
+                    namespace,
+                    json,
+                },
+        } => explain_migration(&namespace, &name, json).await,
         Command::Mcp {
             config,
             cluster_messages,
@@ -783,6 +809,11 @@ async fn run(command: Command) -> Result<bool, Failure> {
             namespace,
             json,
         } => vm_health(&namespace, &names, json).await,
+        Command::VmMigratable {
+            names,
+            namespace,
+            json,
+        } => vm_migratable(&namespace, &names, json).await,
         Command::ImportVm {
             name,
             namespace,
@@ -1338,6 +1369,53 @@ async fn vm_health(namespace: &str, names: &[String], json: bool) -> Result<bool
         }
     }
     Ok(fine)
+}
+
+/// `false` unless every VM is found and can migrate.
+async fn vm_migratable(namespace: &str, names: &[String], json: bool) -> Result<bool, Failure> {
+    let cluster = cluster().await?;
+    let mut all = true;
+    for name in names {
+        let Some(found) = vm_migration::inspect(&cluster, namespace, name).await? else {
+            warn_line!("{namespace}/{name}: no such VirtualMachine or instance");
+            all = false;
+            continue;
+        };
+        all &= found.answer == vm_migration::Answer::Yes;
+        if json {
+            let mut out = found.to_json();
+            out["namespace"] = namespace.into();
+            out["name"] = name.as_str().into();
+            emit_json(&out.to_string());
+        } else {
+            say!("{namespace}/{name}  {}", found.answer.as_str());
+            for line in found.lines() {
+                say!("  {line}");
+            }
+        }
+    }
+    Ok(all)
+}
+
+/// `false` when there is no such migration or it failed.
+async fn explain_migration(namespace: &str, name: &str, json: bool) -> Result<bool, Failure> {
+    let cluster = cluster().await?;
+    let Some(found) = vm_migration::explain(&cluster, namespace, name).await? else {
+        warn_line!("{namespace}/{name}: no such VirtualMachineInstanceMigration");
+        return Ok(false);
+    };
+    if json {
+        let mut out = found.to_json();
+        out["namespace"] = namespace.into();
+        out["name"] = name.into();
+        emit_json(&out.to_string());
+    } else {
+        say!("{namespace}/{name}  {}", found.summary);
+        for line in found.lines() {
+            say!("  {line}");
+        }
+    }
+    Ok(!found.failed())
 }
 
 /// The manifest goes to standard output, the notes to standard error.
