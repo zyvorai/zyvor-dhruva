@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
 use zyvor_dhruva::console::{serve as http, Console};
+use zyvor_dhruva::data_loss;
 use zyvor_dhruva::depmap;
 use zyvor_dhruva::doctor;
 use zyvor_dhruva::engine::{CancelToken, Clock, Options, Record, Status};
@@ -70,6 +71,15 @@ struct Cli {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Command {
+    /// List the disks, claims and snapshots that applying a commit would
+    /// destroy or orphan. Changes nothing.
+    DataLoss {
+        #[command(flatten)]
+        target: Target,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show what applying a commit would do, and its digest.
     Plan {
         #[command(flatten)]
@@ -539,6 +549,23 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 );
             }
             Ok(true)
+        }
+        Command::DataLoss { target, json } => {
+            let (revision, yaml) = rendered(&target)?;
+            let deployment = deployment(&target, revision, &yaml)?;
+            let cluster = cluster().await?;
+            let state = History::new(&cluster, &target.state_namespace)
+                .load(&target.app)
+                .await?;
+            let plan = flow::plan(&cluster, &deployment, &state).await?;
+            let report = data_loss::review(&cluster, &plan).await?;
+            if json {
+                emit_json(&serde_json::to_string_pretty(&report.to_json())?);
+            } else {
+                say!("commit {}", plan.revision().as_str());
+                emit_block(&report.text());
+            }
+            Ok(report.safe())
         }
         Command::Apply {
             target,

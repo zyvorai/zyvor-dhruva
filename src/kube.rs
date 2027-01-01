@@ -20,7 +20,7 @@ use ::kube::{Client, Resource};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 
-use crate::cluster::{Cluster, ClusterError, Evidence, Exclusive};
+use crate::cluster::{Cluster, ClusterError, Evidence, Exclusive, Inventory, Listing};
 use crate::object::ObjectRef;
 
 /// The server-side apply field manager of this engine.
@@ -202,7 +202,7 @@ const LISTED: u32 = 200;
 
 impl KubeCluster {
     /// The items of a core `v1` collection in one namespace.
-    async fn list(
+    async fn core(
         &self,
         namespace: &str,
         plural: &str,
@@ -248,7 +248,7 @@ impl Evidence for KubeCluster {
             check_segment("uid", uid)?;
             fields = format!("{fields},involvedObject.uid={uid}");
         }
-        self.list(namespace, "events", ListParams::default().fields(&fields))
+        self.core(namespace, "events", ListParams::default().fields(&fields))
             .await
     }
 
@@ -269,7 +269,68 @@ impl Evidence for KubeCluster {
             return Ok(Vec::new());
         }
         let params = ListParams::default().labels(&selector.join(","));
-        self.list(namespace, "pods", params).await
+        self.core(namespace, "pods", params).await
+    }
+}
+
+/// The pages of one list, so that a review reads at most 5000 objects of a kind.
+const PAGES: usize = 10;
+const PAGE: u32 = 500;
+
+impl Inventory for KubeCluster {
+    async fn list(
+        &self,
+        api_version: &str,
+        kind: &str,
+        namespace: &str,
+    ) -> Result<Option<Listing>, ClusterError> {
+        check_segment("namespace", namespace)?;
+        let (group, version) = api_version.rsplit_once('/').unwrap_or(("", api_version));
+        let gvk = GroupVersionKind::gvk(group, version, kind);
+        let resource = match discovery::pinned_kind(&self.client, &gvk).await {
+            Ok((resource, _)) => resource,
+            Err(e) if unserved(&e) => return Ok(None),
+            Err(e) => return Err(failure(e)),
+        };
+        let url = DynamicObject::url_path(&resource, Some(namespace));
+        let mut out = Listing::default();
+        let mut next = String::new();
+        for _ in 0..PAGES {
+            let mut params = ListParams::default().limit(PAGE);
+            if !next.is_empty() {
+                params = params.continue_token(&next);
+            }
+            let request = Request::new(url.clone()).list(&params).map_err(text)?;
+            let body = self.client.request_text(request).await.map_err(failure)?;
+            let mut page = parse(&body)?;
+            let Value::Array(items) = page["items"].take() else {
+                return Err(ClusterError(format!("the list of {kind} has no items")));
+            };
+            // The items of a list do not name their own kind.
+            out.items.extend(items.into_iter().map(|mut item| {
+                item["apiVersion"] = api_version.into();
+                item["kind"] = kind.into();
+                item
+            }));
+            next = page["metadata"]["continue"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            if next.is_empty() {
+                out.complete = true;
+                break;
+            }
+        }
+        Ok(Some(out))
+    }
+}
+
+/// The cluster has no such group, version or kind, as opposed to refusing.
+fn unserved(error: &::kube::Error) -> bool {
+    match error {
+        ::kube::Error::Discovery(_) => true,
+        ::kube::Error::Api(status) => status.code == 404,
+        _ => false,
     }
 }
 
@@ -437,5 +498,71 @@ fn scalars(value: &Value, out: &mut Vec<String>) {
         Value::String(s) => out.push(s.clone()),
         Value::Null => {}
         other => out.push(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::convert::Infallible;
+
+    use http::{Request, Response};
+    use serde_json::json;
+
+    use super::*;
+
+    fn cluster(answer: fn(&str) -> (u16, Value)) -> KubeCluster {
+        let service = tower::service_fn(move |request: Request<::kube::client::Body>| async move {
+            assert_eq!(request.method(), "GET");
+            let (status, body) = answer(&request.uri().to_string());
+            Ok::<_, Infallible>(
+                Response::builder()
+                    .status(status)
+                    .body(::kube::client::Body::from(body.to_string().into_bytes()))
+                    .unwrap(),
+            )
+        });
+        KubeCluster::new(Client::new(service, "default"))
+    }
+
+    fn claims(uri: &str) -> (u16, Value) {
+        if uri == "/api/v1" {
+            let found = json!({"name": "persistentvolumeclaims", "singularName": "",
+                "namespaced": true, "kind": "PersistentVolumeClaim", "verbs": ["list"]});
+            return (200, json!({"groupVersion": "v1", "resources": [found]}));
+        }
+        assert!(
+            uri.starts_with("/api/v1/namespaces/shop/persistentvolumeclaims?"),
+            "{uri}"
+        );
+        let next = if uri.contains("continue=b") { "" } else { "b" };
+        (
+            200,
+            json!({"items": [{"metadata": {"name": "a"}}], "metadata": {"continue": next}}),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_list_reads_every_page_and_names_the_kind_of_each_item() {
+        let listing = cluster(claims)
+            .list("v1", "PersistentVolumeClaim", "shop")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(listing.complete);
+        assert_eq!(listing.items.len(), 2);
+        assert_eq!(listing.items[0]["kind"], "PersistentVolumeClaim");
+    }
+
+    #[tokio::test]
+    async fn a_kind_not_served_is_not_a_refusal() {
+        let absent = cluster(|_| (404, json!("404 page not found")));
+        let api = "cdi.kubevirt.io/v1beta1";
+        assert_eq!(absent.list(api, "DataVolume", "shop").await, Ok(None));
+        let refused = cluster(|_| {
+            let body = json!({"kind": "Status", "apiVersion": "v1", "status": "Failure",
+                "message": "forbidden", "reason": "Forbidden", "code": 403});
+            (403, body)
+        });
+        assert!(refused.list(api, "DataVolume", "shop").await.is_err());
     }
 }

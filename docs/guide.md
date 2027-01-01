@@ -250,6 +250,36 @@ is safe.
 - **Deletions** are limited to what the plan showed, and to the same object: one
   created again under the same name is left alone.
 
+## Data-loss review
+
+```sh
+dhruva data-loss --app shop --repo https://github.com/you/repo --path deploy
+```
+
+Takes the same options as `plan` and follows the plan's deletions and changes
+through the cluster. Each disk, claim or snapshot concerned is listed as:
+
+- **lost**: it is destroyed;
+- **orphaned**: it stays, but what used or described it does not;
+- **unknown**: it could not be told.
+
+It uses `ownerReferences`, `dataVolumeTemplates`, StatefulSet claim templates
+and retention policy, each volume's reclaim policy and each snapshot's deletion
+policy. Fixed rules, no model. It changes nothing, never suggests deleting data,
+and exits with failure when something is lost or unknown or could not be read.
+
+It needs `list` on `virtualmachines`, `datavolumes`,
+`persistentvolumeclaims`, `volumesnapshots`, `virtualmachinesnapshots` and
+`statefulsets` in the namespaces concerned, and `get` on `persistentvolumes` and
+`volumesnapshotcontents`; see [rbac.yaml](rbac.yaml).
+
+A report of nothing lost is not proof. It assumes pruning is on, reviews an
+apply and not `remove`, and does not follow ownership through other kinds of
+object, look inside a deleted definition, or know what a storage driver or
+controller does on its own. On a real KubeVirt cluster only a detached disk has
+been tried. `apply` does not use this review: it still asks only about what
+`plan` flags.
+
 ## Fields that differ on every plan
 
 ```sh
@@ -299,6 +329,7 @@ that an upgrade is safe.
 
 | Module | Does |
 |---|---|
+| `data_loss` | Disks, claims and snapshots a plan would destroy or orphan |
 | `audit` | Audits one commit and drafts audit-only policies |
 | `source` | Resolves a branch or tag to a commit and fetches exactly that, treating the repository as hostile |
 | `render` | Plain YAML or Kustomize, with remote bases, Helm and plugins refused; a policy for allowed kinds and namespaces |
