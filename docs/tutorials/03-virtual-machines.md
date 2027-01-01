@@ -43,4 +43,13 @@ claims are therefore kept unless the object is annotated
 `dhruva.zyvor.dev/prune: allow`, and then each must be named with
 `--accept-data-loss`.
 
+Before an apply, `data-loss` lists the disks, claims and snapshots the change
+would destroy or leave unused. It takes the same options as `plan`, changes
+nothing, and `apply` does not depend on it:
+
+```sh
+dhruva data-loss --app db --repo https://github.com/you/repo --path vms \
+  --namespace shop --allow-kind kubevirt.io/VirtualMachine
+```
+
 Next: [review in CI](04-review-in-ci.md).

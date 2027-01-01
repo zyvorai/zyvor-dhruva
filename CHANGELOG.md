@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `data-loss`: the disks, claims and snapshots a plan would destroy or orphan,
+  from the cluster's owner references and reclaim and deletion policies.
 - Fixed: private `https://` repositories could not be read from the command
   line. Set `ZYVOR_DHRUVA_GIT_USERNAME`, `ZYVOR_DHRUVA_GIT_TOKEN` and
   `ZYVOR_DHRUVA_GIT_HOST`, the one host the token is sent to.

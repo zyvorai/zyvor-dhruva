@@ -14,6 +14,7 @@ pub mod audit;
 pub mod cluster;
 pub mod compare;
 pub mod console;
+pub mod data_loss;
 pub mod depmap;
 pub mod diff;
 pub mod doctor;
@@ -41,7 +42,7 @@ pub mod timeline;
 pub mod upgrade;
 pub mod vm_health;
 
-pub use cluster::{Cluster, ClusterError, Evidence, Exclusive};
+pub use cluster::{Cluster, ClusterError, Evidence, Exclusive, Inventory, Listing};
 pub use diff::{diff, Change, FieldChange, FieldOp, Segment};
 pub use engine::{Engine, Options, Request, SyncError};
 pub use health::{health, Health};

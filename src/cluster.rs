@@ -105,6 +105,26 @@ pub trait Evidence: Cluster {
     ) -> impl Future<Output = Result<Vec<Value>, ClusterError>> + Send;
 }
 
+/// The objects of one kind in a namespace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listing {
+    /// Each with its `apiVersion` and `kind`.
+    pub items: Vec<Value>,
+    /// `false` when there were more than the adapter reads.
+    pub complete: bool,
+}
+
+/// What a data-loss review reads besides the objects themselves. Read only.
+pub trait Inventory: Cluster {
+    /// `Ok(None)` when the cluster does not serve the kind.
+    fn list(
+        &self,
+        api_version: &str,
+        kind: &str,
+        namespace: &str,
+    ) -> impl Future<Output = Result<Option<Listing>, ClusterError>> + Send;
+}
+
 impl<C: Exclusive> Exclusive for &C {
     async fn create(&self, object: &Value) -> Result<bool, ClusterError> {
         (**self).create(object).await
