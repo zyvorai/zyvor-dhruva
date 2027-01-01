@@ -266,4 +266,4 @@ The source is visible but **not open source**. It is under the
 [Zyvor Production Licence v2.0](LICENSE): a paid Order is required before the
 first copy, build or use. [Pricing](https://zyvor.dev/pricing) · sales@zyvor.dev
 
-Copyright © 2026 Zyvor AI Labs Private Limited · [zyvor.dev](https://zyvor.dev)
+Copyright © 2027 Zyvor AI Labs Private Limited · [zyvor.dev](https://zyvor.dev)
