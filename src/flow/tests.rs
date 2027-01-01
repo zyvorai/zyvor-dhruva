@@ -786,6 +786,16 @@ async fn a_failed_apply_is_explained_from_evidence() {
     assert!(!text.contains("hunter2"), "{text}");
     let mut facts = explained.findings.iter().flat_map(|f| &f.facts);
     assert!(facts.all(|f| !f.chars().any(char::is_control)));
+
+    // A model is given the reason codes, and neither messages nor values.
+    let quiet = explain_latest(&cluster, &state(&cluster).await, false)
+        .await
+        .unwrap();
+    let sent = crate::ai_explain::tests::sent(&quiet, true);
+    assert!(sent.contains("ImagePullBackOff"), "{sent}");
+    for hidden in ["hunter2", "no such image", "login with", "backoff limit"] {
+        assert!(!sent.contains(hidden), "{hidden}: {sent}");
+    }
 }
 
 #[tokio::test]
@@ -815,4 +825,8 @@ async fn a_plan_is_explained() {
     assert!(of(B).contains("deleted outside Git"));
     assert!(of("ConfigMap/default/c").starts_with("delete:"));
     assert!(of("ConfigMap/default/d").contains("was not applied before"));
+
+    let sent = crate::ai_explain::tests::sent(&explained, false);
+    assert!(sent.contains("data.v: changed outside Git"), "{sent}");
+    assert!(!sent.contains("by hand"), "{sent}");
 }

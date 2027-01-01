@@ -10,6 +10,8 @@
 //! for a real API server, and `job` builds the Job a deployment runs in.
 
 pub mod advice;
+#[cfg(unix)]
+pub mod ai_explain;
 pub mod audit;
 pub mod cluster;
 pub mod compare;

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `explain plan` and `explain apply`: with `--ai` and `--model-command`, a
+  model also explains the evidence, citing it. It gets no values or cluster
+  messages and decides nothing; `--ai-record` keeps what was sent and answered.
 - `dhruva lint`: checks the KubeVirt machines and cloud-init data of one
   commit for passwords and keys, SSH password login, containerDisks, missing
   sizes and contradicting run settings, without showing what it found.

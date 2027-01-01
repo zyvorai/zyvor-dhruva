@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
+use zyvor_dhruva::ai_explain;
 use zyvor_dhruva::console::{serve as http, Console};
 use zyvor_dhruva::data_loss;
 use zyvor_dhruva::depmap;
@@ -310,11 +311,15 @@ enum Explain {
     Plan {
         #[command(flatten)]
         target: Target,
+        #[command(flatten)]
+        ai: ai_explain::Args,
     },
     /// Why the last apply or removal failed, or what is unwell since.
     Apply {
         #[command(flatten)]
         state: AppState,
+        #[command(flatten)]
+        ai: ai_explain::Args,
     },
     /// Why a `VirtualMachineInstanceMigration` failed, or where it stands.
     Migration {
@@ -710,8 +715,9 @@ async fn run(command: Command) -> Result<bool, Failure> {
             Ok(true)
         }
         Command::Explain {
-            what: Explain::Plan { target },
+            what: Explain::Plan { target, ai },
         } => {
+            let ai = ai.assistant()?;
             let (revision, yaml) = rendered(&target)?;
             let deployment = deployment(&target, revision, &yaml)?;
             let cluster = cluster().await?;
@@ -720,16 +726,23 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             let (_, explanation) = flow::explain_plan(&cluster, &deployment, &state).await?;
             show_explanation(&explanation);
+            if let Some(ai) = ai {
+                ai.plan(&explanation)?;
+            }
             Ok(true)
         }
         Command::Explain {
-            what: Explain::Apply { state },
+            what: Explain::Apply { state, ai },
         } => {
+            let ai = ai.assistant()?;
             let cluster = cluster().await?;
             let loaded = History::new(&cluster, &state.state_namespace)
                 .load(&state.app)
                 .await?;
             show_explanation(&flow::explain_apply(&cluster, &loaded).await?);
+            if let Some(ai) = ai {
+                ai.apply(&cluster, &loaded).await?;
+            }
             Ok(true)
         }
         Command::Console {
