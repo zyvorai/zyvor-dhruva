@@ -45,6 +45,29 @@ in a Secret (`--state-namespace`), and keeps the digest key in
   application is refused. If a run was killed, add `--resume`, only once you
   know it is dead. The lock covers runs that share a `--state-namespace`.
 
+## A model's note on drift, doctor and incident
+
+`drift`, `doctor` and `incident` need no model. Add `--ai` and a model command
+to have one add a note below what they always say:
+
+```sh
+dhruva drift    --app shop --repo <url> --ai --model-command /usr/local/bin/ask-model
+dhruva doctor   --app shop --ai --model-command /usr/local/bin/ask-model
+dhruva incident --app shop --ai --model-command /usr/local/bin/ask-model --out incident.md
+```
+
+- **`drift`** sends changed object names, field paths, who wrote them, the
+  suggestions and their reasons. No values, and nothing inside a Secret.
+- **`doctor`** sends the findings and the messages the cluster reported.
+- **`incident`** sends deployments and events with their messages. The answer is
+  added as a last section of questions, fenced so that it is not read as
+  Markdown. Remove it before you publish.
+
+Text that looks like a credential is withheld, which cannot recognise every
+secret, and names can be sensitive. The note **may be wrong**. It changes no
+suggestion, severity or exit code, and a model that fails leaves the report as
+it is. `--ai` cannot be combined with `--json`.
+
 ## A model's explanation
 
 `explain plan` and `explain apply` need no model. If you want one to explain the

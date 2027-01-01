@@ -14,6 +14,7 @@ use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
 use zyvor_dhruva::ai_explain;
 use zyvor_dhruva::ai_review;
+use zyvor_dhruva::ai_triage;
 use zyvor_dhruva::ask;
 use zyvor_dhruva::console::{serve as http, Console};
 use zyvor_dhruva::data_loss;
@@ -154,8 +155,10 @@ enum Command {
         #[command(flatten)]
         target: Target,
         /// Print the report as JSON.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "ai")]
         json: bool,
+        #[command(flatten)]
+        ai: ai_triage::Args,
     },
     /// Show what is applied and whether the cluster still matches it.
     Status {
@@ -318,6 +321,8 @@ enum Command {
         /// Write to this new file instead of standard output.
         #[arg(long, value_name = "FILE")]
         out: Option<PathBuf>,
+        #[command(flatten)]
+        ai: ai_triage::Args,
     },
     /// Explain why a deployment or deletion is stuck. Changes nothing.
     Doctor {
@@ -330,8 +335,10 @@ enum Command {
         #[arg(long, value_name = "OBJECT")]
         object: Vec<String>,
         /// Print the report as JSON.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "ai")]
         json: bool,
+        #[command(flatten)]
+        ai: ai_triage::Args,
     },
 }
 
@@ -730,7 +737,8 @@ async fn run(command: Command) -> Result<bool, Failure> {
             }
             Ok(record.status == Status::Succeeded)
         }
-        Command::Drift { target, json } => {
+        Command::Drift { target, json, ai } => {
+            let model = ai.model()?;
             let (revision, yaml) = rendered(&target)?;
             let deployment = deployment(&target, revision, &yaml)?;
             let cluster = cluster().await?;
@@ -742,6 +750,14 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 emit_json(&serde_json::to_string_pretty(&report.to_json())?);
             } else {
                 emit_block(&report.text());
+            }
+            if let Some(model) = model.filter(|_| !report.objects.is_empty()) {
+                sending(
+                    &model,
+                    "changed object names, field paths and writers (no values)",
+                );
+                let note = tokio::task::block_in_place(|| ai_triage::drift_note(&model, &report));
+                show_note(note);
             }
             Ok(true)
         }
@@ -952,13 +968,16 @@ async fn run(command: Command) -> Result<bool, Failure> {
             window,
             all,
             out,
-        } => incident_draft(state, window, all, out).await,
+            ai,
+        } => incident_draft(state, window, all, out, ai.model()?).await,
         Command::Doctor {
             app,
             state_namespace,
             object,
             json,
+            ai,
         } => {
+            let model = ai.model()?;
             let extra = object
                 .iter()
                 .map(|text| {
@@ -974,8 +993,29 @@ async fn run(command: Command) -> Result<bool, Failure> {
             } else {
                 diagnosis(&report);
             }
+            if let Some(model) = model.filter(|_| !report.findings.is_empty()) {
+                sending(
+                    &model,
+                    "findings and the cluster's messages, secrets withheld,",
+                );
+                let note = tokio::task::block_in_place(|| ai_triage::doctor_note(&model, &report));
+                show_note(note);
+            }
             Ok(report.clear() && (report.known || !extra.is_empty()))
         }
+    }
+}
+
+/// Says what leaves, before it does.
+fn sending(model: &Model, what: &str) {
+    warn_line!("sending {what} to {}", model.program().display());
+}
+
+/// A model that fails leaves the report as it is.
+fn show_note(note: Result<String, model::ModelError>) {
+    match note {
+        Ok(note) => emit_block(&format!("\n{note}")),
+        Err(e) => warn_line!("no note from a model: {e}; the report above is complete"),
     }
 }
 
@@ -1042,6 +1082,7 @@ async fn incident_draft(
     window: u64,
     all: bool,
     out: Option<PathBuf>,
+    model: Option<Model>,
 ) -> Result<bool, Failure> {
     let client = kube::Client::try_default().await?;
     let cluster = KubeCluster::new(client.clone());
@@ -1052,7 +1093,7 @@ async fn incident_draft(
     // A part that cannot be read is said in the draft, not a reason to stop.
     let status = flow::status(&cluster, &history, &app.app).await;
     let explanation = flow::explain_apply(&cluster, &state).await;
-    let text = incident::draft(&incident::Evidence {
+    let mut text = incident::draft(&incident::Evidence {
         timeline: &found,
         status: status.as_ref().map_err(ToString::to_string),
         explanation: explanation.as_ref().map_err(ToString::to_string),
@@ -1061,6 +1102,13 @@ async fn incident_draft(
             .duration_since(std::time::UNIX_EPOCH)?
             .as_secs(),
     });
+    if let Some(model) = model {
+        sending(&model, "deployments and event messages, secrets withheld,");
+        match tokio::task::block_in_place(|| ai_triage::incident_section(&model, &found)) {
+            Ok(section) => text.push_str(&section),
+            Err(e) => warn_line!("no questions from a model: {e}; the draft is complete"),
+        }
+    }
     match out {
         Some(path) => {
             use std::os::unix::fs::OpenOptionsExt;

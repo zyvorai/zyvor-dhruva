@@ -84,6 +84,7 @@ digest you approved. Options, private repositories and locking:
 | Get a second look at a plan | `dhruva summarize --ai` | [Guide](docs/guide.md#a-models-second-look) |
 | Have a failure explained | `dhruva explain apply --ai` | [Guide](docs/guide.md#a-models-explanation) |
 | Ask in plain words | `dhruva ask "which apps have drifted?"` | [Guide](docs/guide.md) |
+| Get a note on drift, a stuck deploy or an incident | `dhruva drift --ai`, `doctor --ai`, `incident --ai` | [Guide](docs/guide.md#a-models-note-on-drift-doctor-and-incident) |
 | Know what a rollback will not undo | `dhruva rollback-advice` (a model is optional) | [Guide](docs/guide.md) |
 | **Agents** | | |
 | Let an assistant read deployments | `dhruva mcp` | [Agents](docs/tutorials/07-agents.md) |
