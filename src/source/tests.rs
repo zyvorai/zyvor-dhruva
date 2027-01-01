@@ -551,3 +551,174 @@ fn ssh_credentials_come_from_both_variables_and_only_for_ssh() {
     let https = Options::default().ssh_from("https://example.com/repo", both);
     assert!(https.credentials.is_none());
 }
+
+/// The variables as a user would set them.
+fn git_vars(host: &str) -> impl Fn(&str) -> Option<OsString> + '_ {
+    move |name| match name {
+        GIT_USERNAME_VAR => Some("u".into()),
+        GIT_TOKEN_VAR => Some("hunter2".into()),
+        GIT_HOST_VAR => Some(host.into()),
+        _ => None,
+    }
+}
+
+#[test]
+fn https_credentials_go_only_to_the_named_host() {
+    let sent = |host: &str, url: &str| {
+        let options = Options::default().https_from(url, git_vars(host)).unwrap();
+        options.credentials.is_some()
+    };
+    for (host, url) in [
+        ("example.com", "https://example.com/r"),
+        ("Example.COM", "https://example.com/r"),
+        ("example.com", "https://example.com:443/r"),
+        ("example.com:443", "https://EXAMPLE.com/r"),
+        ("example.com:8443", "https://example.com:8443/r"),
+        ("[::1]:8443", "https://[::1]:8443/r"),
+    ] {
+        assert!(sent(host, url), "{host} {url}");
+    }
+    for (host, url) in [
+        ("example.com", "https://other.test/r"),
+        ("example.com", "https://example.com.other.test/r"),
+        ("example.com", "https://api.example.com/r"),
+        ("example.com", "https://badexample.com/r"),
+        ("example.com", "https://example.com:8443/r"),
+        ("example.com:8443", "https://example.com/r"),
+        ("example.com", "https://other.test/example.com"),
+        ("example.com", "https://example.com@other.test/r"),
+        ("example.com", "https://other.test@example.com/r"),
+        ("example.com", "ssh://git@example.com/r"),
+        ("example.com", "file:///example.com/r"),
+    ] {
+        assert!(!sent(host, url), "{host} {url}");
+    }
+}
+
+#[test]
+fn a_token_needs_a_host_and_a_user_name() {
+    let url = "https://example.com/r";
+    for (missing, named) in [
+        (GIT_HOST_VAR, GIT_HOST_VAR),
+        (GIT_USERNAME_VAR, GIT_USERNAME_VAR),
+    ] {
+        let vars = git_vars("example.com");
+        let without = |name: &str| if name == missing { None } else { vars(name) };
+        let error = Options::default().https_from(url, without).unwrap_err();
+        let shown = format!("{error} {error:?}");
+        assert!(
+            shown.contains(named) && !shown.contains("hunter2"),
+            "{shown}"
+        );
+    }
+    for host in ["https://example.com", "example.com/", "u@example.com"] {
+        let error = Options::default().https_from(url, git_vars(host));
+        assert!(error.is_err(), "{host}");
+    }
+    let vars = git_vars("example.com");
+    let empty = |name: &str| match name {
+        GIT_TOKEN_VAR => Some(OsString::new()),
+        _ => vars(name),
+    };
+    let options = Options::default().https_from(url, empty).unwrap();
+    assert!(options.credentials.is_none());
+}
+
+/// An HTTPS server that records who sent an `Authorization` header and
+/// redirects to `target`, or answers "not found" without one.
+struct Server {
+    child: std::process::Child,
+    port: u16,
+    log: PathBuf,
+}
+
+impl Server {
+    fn new(temp: &TempDir, name: &str, target: Option<u16>) -> Self {
+        const SCRIPT: &str = r#"
+import http.server, ssl, sys
+cert, key, log, target = sys.argv[1:]
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(log, "a") as out:
+            out.write("%s %s\n" % (self.path, self.headers.get("Authorization")))
+        if target:
+            self.send_response(302)
+            self.send_header("Location", "https://localhost:" + target + self.path)
+        else:
+            self.send_response(404)
+        self.end_headers()
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(cert, key)
+server.socket = context.wrap_socket(server.socket, server_side=True)
+print(server.server_address[1], flush=True)
+server.serve_forever()
+"#;
+        let (cert, key) = (temp.0.join("cert.pem"), temp.0.join("key.pem"));
+        if !cert.exists() {
+            let made = Command::new("openssl")
+                .args([
+                    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                ])
+                .args(["-subj", "/CN=localhost", "-keyout"])
+                .arg(&key)
+                .arg("-out")
+                .arg(&cert)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "openssl");
+        }
+        let log = temp.0.join(name);
+        let mut child = Command::new("python3")
+            .args(["-I", "-c", SCRIPT])
+            .args([&cert, &key, &log])
+            .arg(target.map(|p| p.to_string()).unwrap_or_default())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        let out = child.stdout.take().unwrap();
+        io::BufRead::read_line(&mut io::BufReader::new(out), &mut line).unwrap();
+        let port = line.trim().parse().unwrap();
+        Self { child, port, log }
+    }
+
+    fn requests(&self) -> String {
+        fs::read_to_string(&self.log).unwrap_or_default()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// With the real git: a redirect, and a URL on another host, get no token.
+#[test]
+fn the_token_does_not_reach_another_server() {
+    let temp = TempDir::new().unwrap();
+    let other = Server::new(&temp, "other", None);
+    let named = Server::new(&temp, "named", Some(other.port));
+    let host = format!("127.0.0.1:{}", named.port);
+    let reach = |url: &str| {
+        let options = Options {
+            pre_args: vec!["-c".into(), "http.sslVerify=false".into()],
+            ..Options::default()
+        };
+        let options = options.https_from(url, git_vars(&host)).unwrap();
+        resolve(url, "main", &options).unwrap_err().to_string()
+    };
+    let basic = base64(b"u:hunter2");
+
+    let error = reach(&format!("https://{host}/r"));
+    assert!(named.requests().contains(&basic), "{error}");
+    assert_eq!(other.requests(), "", "the redirect was followed");
+    assert!(!error.contains("hunter2") && !error.contains(&basic));
+
+    reach(&format!("https://localhost:{}/r", other.port));
+    let seen = other.requests();
+    assert!(seen.contains(" None\n") && !seen.contains(&basic), "{seen}");
+}

@@ -177,8 +177,7 @@ The `kube` feature needs Rust 1.95 or later, and the final program chooses the
 Not built: a controller, or a UI that approves or applies. Never run in production. The restart and
 live-update rules are tested against the KubeVirt documentation, not a real
 cluster, and neither are the `vm-health` rules, the drafted audit policies or
-[docs/rbac.yaml](docs/rbac.yaml). Private HTTPS repositories cannot be read
-from the command line yet.
+[docs/rbac.yaml](docs/rbac.yaml).
 
 ## Documentation
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: private `https://` repositories could not be read from the command
+  line. Set `ZYVOR_DHRUVA_GIT_USERNAME`, `ZYVOR_DHRUVA_GIT_TOKEN` and
+  `ZYVOR_DHRUVA_GIT_HOST`, the one host the token is sent to.
 - `incident`: a Markdown draft of an incident report from the timeline, history,
   status and explanation. No model, and nothing is published.
 - `dhruva console`: a read-only web console with applications, objects,
