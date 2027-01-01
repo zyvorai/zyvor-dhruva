@@ -432,7 +432,8 @@ fn rendered(target: &Target) -> Result<(Revision, String), Failure> {
         allow_file: target.allow_file,
         ..source::Options::default()
     }
-    .ssh_from_env(&target.repo);
+    .ssh_from_env(&target.repo)
+    .https_from_env(&target.repo)?;
     let revision = match &target.commit {
         Some(commit) => Revision::parse(commit).ok_or("--commit needs the full commit ID")?,
         None => source::resolve(&target.repo, &target.reference, &options)?,

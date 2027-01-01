@@ -31,6 +31,13 @@ in a Secret (`--state-namespace`), and keeps the digest key in
 - For an `ssh://` repository, set `ZYVOR_DHRUVA_SSH_KEY` and
   `ZYVOR_DHRUVA_SSH_KNOWN_HOSTS` to the absolute paths of a private key without
   a passphrase and a known hosts file. No SSH agent or `~/.ssh/config` is used.
+- For a private `https://` repository, set `ZYVOR_DHRUVA_GIT_USERNAME`,
+  `ZYVOR_DHRUVA_GIT_TOKEN` and `ZYVOR_DHRUVA_GIT_HOST` (such as `github.com`,
+  or `host:port`). The token is sent only to that exact host, because one run,
+  such as `compare --to-repo` or `mcp`, can read several repositories. It does
+  reach every repository you name on that host, so use a read-only token with
+  the narrowest scope. There is no token option: other users of the machine can
+  list arguments. Redirects are not followed, so use the repository's final URL.
 - An application name is up to 63 lowercase letters, digits and hyphens.
 - A commit with no manifests is refused by `apply`. To delete an application,
   use `remove`.
@@ -167,8 +174,8 @@ Each application takes `app`, `repo`, `ref`, `path`, `namespace`,
 is no network listener. Whoever starts the process is the caller, and it reads
 the cluster with that person's kubeconfig. Give it one that can only read what
 these applications need; reading history means reading its Secret. Like the
-other commands it takes SSH key and known hosts files from the environment
-variables above; an HTTPS repository must be readable without credentials.
+other commands it takes SSH and HTTPS credentials from the environment
+variables above.
 
 **What it cannot do.** There is no tool to approve, apply, roll back or remove,
 the code holds the cluster read-only, it never reads the digest key and it shows

@@ -48,6 +48,12 @@ pub struct Options {
 pub const SSH_KEY_VAR: &str = "ZYVOR_DHRUVA_SSH_KEY";
 /// Names the known hosts file for `ssh://` URLs.
 pub const SSH_KNOWN_HOSTS_VAR: &str = "ZYVOR_DHRUVA_SSH_KNOWN_HOSTS";
+/// The user name for `https://` URLs. See [`Options::https_from_env`].
+pub const GIT_USERNAME_VAR: &str = "ZYVOR_DHRUVA_GIT_USERNAME";
+/// The token or password for `https://` URLs.
+pub const GIT_TOKEN_VAR: &str = "ZYVOR_DHRUVA_GIT_TOKEN";
+/// The one host, as `host` or `host:port`, that the token may be sent to.
+pub const GIT_HOST_VAR: &str = "ZYVOR_DHRUVA_GIT_HOST";
 
 impl Options {
     /// For an `ssh://` URL, takes the key and known hosts files from
@@ -66,6 +72,59 @@ impl Options {
             }
         }
         self
+    }
+
+    /// For an `https://` URL on the host named by [`GIT_HOST_VAR`], takes the
+    /// credentials from [`GIT_USERNAME_VAR`] and [`GIT_TOKEN_VAR`]. A URL on
+    /// any other host gets none: the variables are for a whole process, which
+    /// may read several repositories. An empty variable counts as unset. A
+    /// token without the other two variables is an error.
+    pub fn https_from_env(self, url: &str) -> Result<Self, SourceError> {
+        self.https_from(url, |name| std::env::var_os(name))
+    }
+
+    fn https_from(
+        mut self,
+        url: &str,
+        var: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Self, SourceError> {
+        let Some(rest) = url.strip_prefix("https://") else {
+            return Ok(self);
+        };
+        let var = |name| var(name).filter(|value| !value.is_empty());
+        let Some(token) = var(GIT_TOKEN_VAR) else {
+            return Ok(self);
+        };
+        let refuse = |why| SourceError::Credentials(why);
+        let host = var(GIT_HOST_VAR).ok_or(refuse(
+            "ZYVOR_DHRUVA_GIT_TOKEN needs ZYVOR_DHRUVA_GIT_HOST, the only host it is sent to, such as github.com",
+        ))?;
+        let host = host
+            .to_str()
+            .filter(|h| !h.contains(['/', '@', ' ']))
+            .ok_or(refuse(
+                "ZYVOR_DHRUVA_GIT_HOST is a host or host:port, without https://",
+            ))?;
+        // The same split as `check_url`, which refuses a user name in the URL.
+        let authority = rest.split('/').next().unwrap_or(rest);
+        // The whole authority, never a suffix: `github.com.example` and
+        // `api.github.com` are other hosts.
+        let plain = |a: &str| {
+            let a = a.to_ascii_lowercase();
+            a.strip_suffix(":443").map(str::to_owned).unwrap_or(a)
+        };
+        if plain(authority) != plain(host) {
+            return Ok(self);
+        }
+        let username = var(GIT_USERNAME_VAR).ok_or(refuse(
+            "ZYVOR_DHRUVA_GIT_TOKEN needs ZYVOR_DHRUVA_GIT_USERNAME",
+        ))?;
+        let text = |value: OsString| value.into_string().map_err(|_| refuse("not UTF-8"));
+        self.credentials = Some(Credentials::Https {
+            username: text(username)?,
+            token: text(token)?,
+        });
+        Ok(self)
     }
 }
 
@@ -87,7 +146,8 @@ impl Default for Options {
 /// What signs in to the repository. `Debug` does not show secrets.
 #[derive(Clone)]
 pub enum Credentials {
-    /// Sent as a Basic authorization header, only to the repository's URL.
+    /// Sent as a Basic authorization header to the repository's URL. Redirects
+    /// are not followed, so no other server receives it.
     Https { username: String, token: String },
     /// Both paths must be absolute and use only letters, digits and `/._-`.
     Ssh { key: PathBuf, known_hosts: PathBuf },
