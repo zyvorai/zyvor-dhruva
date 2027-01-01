@@ -45,6 +45,45 @@ in a Secret (`--state-namespace`), and keeps the digest key in
   application is refused. If a run was killed, add `--resume`, only once you
   know it is dead. The lock covers runs that share a `--state-namespace`.
 
+## A model's explanation
+
+`explain plan` and `explain apply` need no model. If you want one to explain the
+same evidence as well, name a program that asks it and add `--ai`:
+
+```sh
+dhruva explain apply --app shop --ai --model-command /usr/local/bin/ask-model \
+  --ai-record explain.json
+```
+
+The usual output comes first. Then `dhruva` says on standard error that it is
+sending data and to which program, and prints the numbered evidence followed by
+the answer, each of its lines marked with `|`. The model is told to cite those
+numbers and to say "unknown" when the evidence does not settle something.
+Check what it says against them: **it may be wrong**. Its answer changes
+nothing, approves nothing and does not affect the exit code, and a model that
+fails only leaves a note. A citation of a number that exists does not prove
+that the item supports the statement.
+
+The program gets one JSON request, `{"instructions", "context"}`, on standard
+input and writes its answer on standard output, so any model will do, a local one
+included. It must be an absolute path, given with `--model-command` or
+`ZYVOR_DHRUVA_MODEL_COMMAND`. Without `--ai` it is not run. It is ended after two
+minutes and only the first 16 KiB of its answer are read. Its environment holds
+only `PATH`, `HOME` and variables starting `ZYVOR_DHRUVA_MODEL_`, but it runs as
+you and can read your files.
+
+The context holds object names, field paths, who else set a field, what `dhruva`
+recorded and, for `apply`, the cluster's condition, container and event reason
+codes. It holds no manifest value, nothing from inside a Secret and no message
+text from the cluster, so the model knows less than the output above it. It is
+limited to 24 KiB, and text that looks like a credential is withheld, which
+cannot recognise every secret. Names can themselves be sensitive.
+
+`--ai-record FILE` writes the program, the exact request and the answer (as
+read, without surrounding blank space), or why there was none, to a new file
+that only you can read. An existing file is never overwritten, and then nothing
+is sent.
+
 ## Drift triage
 
 ```sh
@@ -397,6 +436,7 @@ that an upgrade is safe.
 | `flow` | Joins the parts and applies only the approved plan; status, rollback, removal and explanations |
 | `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
 | `advice`, `mcp` | Redacted, limited, untrusted context for agents, and a read-only MCP server |
+| `model`, `ai_explain` | A model's explanation beside that of `explain`, only when asked for |
 | `noise` | Suggests reviewable rules for fields that differ on every plan |
 | `compare` | Differences between two environments, sorted into likely mistakes and likely intended |
 | `upgrade` | Removed and deprecated APIs and `CustomResourceDefinition` changes |
