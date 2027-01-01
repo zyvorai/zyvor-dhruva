@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
+use zyvor_dhruva::console::{serve as http, Console};
 use zyvor_dhruva::depmap;
 use zyvor_dhruva::doctor;
 use zyvor_dhruva::engine::{CancelToken, Clock, Options, Record, Status};
@@ -139,6 +140,25 @@ enum Command {
     },
     /// Serve the Model Context Protocol on standard input and output, for an
     /// agent to read. It cannot approve or change anything.
+    /// Serve a web console that shows applications, plans and drift. It only
+    /// reads.
+    Console {
+        /// The applications, as for `mcp`.
+        #[arg(long)]
+        config: PathBuf,
+        /// Address and port. Anything but loopback needs a token and TLS.
+        #[arg(long, default_value = "127.0.0.1:8090")]
+        listen: std::net::SocketAddr,
+        /// File holding the access token, at least 32 characters.
+        #[arg(long, env = "ZYVOR_DHRUVA_CONSOLE_TOKEN_FILE")]
+        token_file: Option<PathBuf>,
+        /// Certificate chain, PEM.
+        #[arg(long, requires = "tls_key")]
+        tls_cert: Option<PathBuf>,
+        /// Private key, PEM.
+        #[arg(long, requires = "tls_cert")]
+        tls_key: Option<PathBuf>,
+    },
     Mcp {
         /// JSON file naming the applications the agent may ask about.
         #[arg(long)]
@@ -649,6 +669,13 @@ async fn run(command: Command) -> Result<bool, Failure> {
             show_explanation(&flow::explain_apply(&cluster, &loaded).await?);
             Ok(true)
         }
+        Command::Console {
+            config,
+            listen,
+            token_file,
+            tls_cert,
+            tls_key,
+        } => web(config, listen, token_file, tls_cert.zip(tls_key)).await,
         Command::Mcp {
             config,
             cluster_messages,
@@ -898,6 +925,49 @@ impl mcp::Source for Configured {
             policy,
         })
     }
+}
+
+/// Applications whose fetching may block, for a server with more than one
+/// thread.
+struct Blocking(Configured);
+
+impl mcp::Source for Blocking {
+    fn apps(&self) -> Vec<mcp::App> {
+        self.0.apps()
+    }
+
+    fn render(&self, app: &str, commit: Option<&Revision>) -> Result<mcp::Rendered, String> {
+        tokio::task::block_in_place(|| self.0.render(app, commit))
+    }
+}
+
+async fn web(
+    config: PathBuf,
+    listen: std::net::SocketAddr,
+    token_file: Option<PathBuf>,
+    tls: Option<(PathBuf, PathBuf)>,
+) -> Result<bool, Failure> {
+    let token = token_file
+        .map(|path| std::fs::read_to_string(path).map(|t| t.trim().to_string()))
+        .transpose()?;
+    let settings = http::Settings { listen, token, tls };
+    settings.check()?;
+    let scheme = if settings.tls.is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    let source = Blocking(Configured::read(&config)?);
+    let console = std::sync::Arc::new(Console::new(cluster().await?, source));
+    let api: http::Api = std::sync::Arc::new(move |path: String| {
+        let console = console.clone();
+        Box::pin(async move { console.api(&path).await })
+    });
+    http::serve(settings, api, |bound| {
+        warn_line!("console: {scheme}://{bound}/");
+    })
+    .await?;
+    Ok(true)
 }
 
 /// One request per line, one answer per line. Standard output carries nothing

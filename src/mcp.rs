@@ -33,6 +33,12 @@ const PROTOCOLS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 /// A cluster that refuses every write, so nothing built on it can change one.
 pub struct ReadOnly<C>(C);
 
+impl<C> ReadOnly<C> {
+    pub fn new(cluster: C) -> Self {
+        Self(cluster)
+    }
+}
+
 fn refused<T>() -> Result<T, ClusterError> {
     Err(ClusterError("this server only reads".into()))
 }

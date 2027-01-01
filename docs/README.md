@@ -14,6 +14,7 @@ Start with [Install](install.md), then the tutorials.
 
 | Reference | |
 |---|---|
+| [Web console](console.md) | Applications, plans and drift in a browser |
 | [Guide](guide.md) | Every command and what it refuses |
 | [Architecture](architecture.md) | How it works and what is not built |
 | [Permissions](rbac.yaml) | Example RBAC |

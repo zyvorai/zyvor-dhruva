@@ -74,7 +74,7 @@ footer{padding:36px 20px;font-size:12px;color:var(--sub);text-align:center;borde
 <div><b>Approve</b>Read the changes and risks. The digest stands for that exact plan.</div>
 <div><b>Apply</b>Plan again. Apply by wave only if the digest still matches.</div>
 <div><b>Prove</b>Wait for health, prune after success and keep the history.</div></div></div></section>
-<section class="alt" id="start"><div class="wrap"><h2>Three commands to start.</h2><p class="lead">Early software: tried on test clusters, never run in production. No server or web console yet.</p>
+<section class="alt" id="start"><div class="wrap"><h2>Three commands to start.</h2><p class="lead">Early software: tried on test clusters, never run in production. The web console only reads; nothing deploys on its own.</p>
 <pre>git clone https://github.com/zyvorai/zyvor-dhruva.git
 cd zyvor-dhruva &amp;&amp; cargo install --path . --features cli
 dhruva plan --app shop --repo https://github.com/you/repo --path deploy</pre>
