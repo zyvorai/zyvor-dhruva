@@ -28,8 +28,16 @@ dhruva console --config apps.json --listen 0.0.0.0:8443 \
 Everyone with the token sees the same things: there are no users or roles. A
 self-signed certificate makes the browser warn.
 
-Run it with a kubeconfig that can only read, such as the service account in
-[console-rbac.yaml](console-rbac.yaml).
+Run it with a kubeconfig that can only read. Create a service account, then let
+it read each application namespace:
+
+```sh
+kubectl apply -f docs/console-rbac.yaml
+kubectl apply -n shop -f docs/console-rbac-namespace.yaml
+```
+
+The files: [console-rbac.yaml](console-rbac.yaml),
+[console-rbac-namespace.yaml](console-rbac-namespace.yaml).
 
 ## What it does not send
 

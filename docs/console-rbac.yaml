@@ -1,9 +1,7 @@
-# A read-only identity for `dhruva console`, for one application namespace.
-# Apply the Role and RoleBinding once in each namespace the applications use,
-# and add a rule for each further kind they hold.
-#
-# History is kept in a Secret, so the console can read the Secrets of that
-# namespace. Give it namespaces that hold only what it may see.
+# The identity of `dhruva console`. Apply this once:
+#   kubectl apply -f docs/console-rbac.yaml
+# Then give it read access to each application namespace with
+# console-rbac-namespace.yaml.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -14,34 +12,3 @@ kind: ServiceAccount
 metadata:
   name: console
   namespace: dhruva-console
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: dhruva-console-read
-rules:
-  - apiGroups: [""]
-    resources: [configmaps, services, secrets, pods, events, persistentvolumeclaims]
-    verbs: [get, list]
-  - apiGroups: [apps]
-    resources: [deployments, statefulsets, daemonsets, replicasets]
-    verbs: [get, list]
-  - apiGroups: [batch]
-    resources: [jobs, cronjobs]
-    verbs: [get, list]
-  - apiGroups: [coordination.k8s.io]
-    resources: [leases]
-    verbs: [get]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: dhruva-console-read
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: dhruva-console-read
-subjects:
-  - kind: ServiceAccount
-    name: console
-    namespace: dhruva-console
