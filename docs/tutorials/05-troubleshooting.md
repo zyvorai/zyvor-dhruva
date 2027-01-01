@@ -19,5 +19,12 @@ All four only read. `timeline` shows correlation by time, not cause, and
 Kubernetes keeps events for about an hour by default. `explain` quotes cluster
 messages, which may hold sensitive text.
 
+To write it up, `incident` puts the same evidence into a Markdown draft. Impact
+and root cause are left for you, and it publishes nothing:
+
+```sh
+dhruva incident --app shop --state-namespace tutorial --out incident.md
+```
+
 If a run was killed and the application stays locked, add `--resume` to the next
 `apply`, only once you know the old run is dead.

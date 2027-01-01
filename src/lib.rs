@@ -22,6 +22,7 @@ pub mod engine;
 pub mod flow;
 pub mod health;
 pub mod import;
+pub mod incident;
 pub mod job;
 #[cfg(feature = "kube")]
 pub mod kube;

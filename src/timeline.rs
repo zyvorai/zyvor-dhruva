@@ -404,7 +404,7 @@ fn seconds(text: &str) -> Option<u64> {
 }
 
 /// `seconds` backwards, in UTC.
-fn rfc3339(time: u64) -> String {
+pub(crate) fn rfc3339(time: u64) -> String {
     let (days, rest) = ((time / 86_400) as i64 + 719_468, time % 86_400);
     let of_era = days.rem_euclid(146_097);
     let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
@@ -421,7 +421,7 @@ fn rfc3339(time: u64) -> String {
     )
 }
 
-fn short(commit: &str) -> &str {
+pub(crate) fn short(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
 }
 
