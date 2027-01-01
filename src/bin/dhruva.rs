@@ -55,7 +55,11 @@ fn emit_json(text: &str) {
 type Failure = Box<dyn std::error::Error>;
 
 #[derive(Parser)]
-#[command(name = "dhruva", version, about = "GitOps: preview one commit, approve it, apply it")]
+#[command(
+    name = "dhruva",
+    version,
+    about = "GitOps: preview one commit, approve it, apply it"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
