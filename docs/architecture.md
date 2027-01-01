@@ -1,4 +1,4 @@
-# Design
+# Architecture
 
 ## Goal
 
@@ -54,8 +54,8 @@ keeps VMs, volumes, namespaces and CRDs unless the object says `allow`.
 
 ## What competing with Argo CD takes
 
-None of these exist yet as a product. The command line tool of stage 1 exists;
-its install manifest does not.
+The command line tool of stage 1 exists; its install manifest does not. Nothing
+from stages 2 to 5 exists.
 
 | Stage | Needed |
 |---|---|
@@ -64,3 +64,33 @@ its install manifest does not.
 | 3. Teams | Projects with allowed repositories, clusters, namespaces and kinds; sign-in; audit |
 | 4. Scale | Many clusters, generating applications from a template, metrics and notifications |
 | 5. Parity | A web UI, Helm, sync hooks, health rules for custom resources, moving over from Argo CD |
+
+## Rules for AI features
+
+Nothing calls a model. Anything that gives one context or takes advice from one
+follows these rules: the model gets redacted, size-limited data labelled
+untrusted; it has no cluster or Git write credential and cannot approve; output
+is text, a typed request from a fixed set or a patch for review, never a
+command; redaction fails closed; and the core works with no model at all.
+
+## Modules
+
+| Module | Does |
+|---|---|
+| `audit` | Audits one commit and drafts audit-only policies |
+| `source` | Resolves a branch or tag to a commit and fetches exactly that, treating the repository as hostile |
+| `render` | Plain YAML or Kustomize, with remote bases, Helm and plugins refused; a policy for allowed kinds and namespaces |
+| `plan` | Plans a whole set in waves, with a preview that leaves out Secret values and cloud-init data, and a digest |
+| `diff`, `prune` | Three-way diff with drift; keeps anything that holds data unless it says otherwise |
+| `flow` | Joins the parts and applies only the approved plan; status, rollback, removal and explanations |
+| `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
+| `advice`, `mcp` | Redacted, limited, untrusted context for agents, and a read-only MCP server |
+| `noise` | Suggests reviewable rules for fields that differ on every plan |
+| `compare` | Differences between two environments, sorted into likely mistakes and likely intended |
+| `upgrade` | Removed and deprecated APIs and `CustomResourceDefinition` changes |
+| `health` | Success only once the cluster has processed the change |
+| `vm_health` | Whether a KubeVirt VM is stopped on purpose or broken, and why it needs a restart |
+| `kube` | A real cluster through the `kube` feature, with server-side apply |
+| `job` | The manifest of the Job a deployment runs in |
+| `timeline` | Deployments and Kubernetes events in order of time |
+| `depmap` | What depends on what, from owner and object references (`dhruva map`) |

@@ -1,7 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! `zyvor-dhruva map`: files in, map out. No cluster is contacted.
+//! `dhruva map`: files in, map out. No cluster is contacted.
 
 use std::fmt::Write as _;
 use std::fs::File;
