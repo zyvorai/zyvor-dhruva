@@ -29,6 +29,7 @@ pub mod job;
 pub mod kube;
 pub mod lint;
 pub mod mcp;
+pub mod model;
 pub mod noise;
 pub mod object;
 pub mod plain;
