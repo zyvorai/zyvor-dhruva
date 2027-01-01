@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="docs/social.svg" width="100%" alt="Zyvor Dhruva: GitOps that applies only what you approved.">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/social-dark.svg">
+  <img src="docs/social-light.svg" width="100%" alt="Zyvor Dhruva: apply only what you approved. Plan, approve, apply.">
+</picture>
 
 [![CI](https://github.com/zyvorai/zyvor-dhruva/actions/workflows/ci.yml/badge.svg)](https://github.com/zyvorai/zyvor-dhruva/actions/workflows/ci.yml)
 ![Status: early](https://img.shields.io/badge/status-early-f59e0b)
