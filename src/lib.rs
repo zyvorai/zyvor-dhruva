@@ -13,6 +13,7 @@ pub mod advice;
 #[cfg(unix)]
 pub mod ai_explain;
 pub mod ai_review;
+pub mod ai_triage;
 pub mod ask;
 pub mod audit;
 pub mod cluster;

@@ -188,7 +188,7 @@ fn context(preview: &Value) -> Value {
 }
 
 /// `said` without the sentences that reassure, and how many those were.
-fn without_reassurance(said: &str) -> (String, usize) {
+pub(crate) fn without_reassurance(said: &str) -> (String, usize) {
     let mut dropped = 0;
     let mut out = String::new();
     // A full stop inside a name such as `spec.replicas` does not end a sentence.
