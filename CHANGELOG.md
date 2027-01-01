@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `dhruva lint`: checks the KubeVirt machines and cloud-init data of one
+  commit for passwords and keys, SSH password login, containerDisks, missing
+  sizes and contradicting run settings, without showing what it found.
 - `vm-migratable`: whether a KubeVirt VM can live migrate and why not, or that
   it is uncertain. `explain migration`: why a migration failed. Both only read.
 - `data-loss`: the disks, claims and snapshots a plan would destroy or orphan,

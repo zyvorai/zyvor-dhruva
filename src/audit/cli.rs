@@ -4,7 +4,7 @@
 //! The `audit` subcommand. It reads Git and prints; it needs no cluster.
 
 use crate::term;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -64,37 +64,15 @@ fn prefix(text: &str) -> Result<String, String> {
 
 impl Args {
     pub fn run(&self) -> Result<(), Failure> {
-        let mut options = source::Options::default();
-        if self.allow_file {
-            options.allow_file = true;
+        let (revision, yaml) = Checkout {
+            repo: &self.repo,
+            reference: &self.reference,
+            commit: self.commit.as_deref(),
+            path: &self.path,
+            kustomize: self.kustomize.as_deref(),
+            allow_file: self.allow_file,
         }
-        let options = options
-            .ssh_from_env(&self.repo)
-            .https_from_env(&self.repo)?;
-        let revision = match &self.commit {
-            Some(commit) => Revision::parse(commit).ok_or("--commit needs the full commit ID")?,
-            None => source::resolve(&self.repo, &self.reference, &options)?,
-        };
-        let scratch = tempfile::tempdir()?;
-        let checkout = source::fetch(
-            &self.repo,
-            &revision,
-            &scratch.path().join("checkout"),
-            &options,
-        )?;
-        let mode = match &self.kustomize {
-            Some(binary) => Mode::Kustomize {
-                binary: binary.clone(),
-            },
-            None => Mode::Plain,
-        };
-        let yaml = render::render(checkout.root(), &self.path, &mode, &Limits::default()).map_err(
-            |e| match e {
-                // Its message may quote a file, and the file may be a Secret.
-                RenderError::Kustomize(_) => "kustomize failed; run it yourself to see why".into(),
-                other => Failure::from(other),
-            },
-        )?;
+        .render()?;
         let report = audit(
             &yaml,
             &PlanOptions {
@@ -140,6 +118,54 @@ impl Args {
             );
         }
         Ok(())
+    }
+}
+
+/// One commit of a repository, to be rendered without a cluster.
+pub(crate) struct Checkout<'a> {
+    pub repo: &'a str,
+    pub reference: &'a str,
+    pub commit: Option<&'a str>,
+    pub path: &'a str,
+    pub kustomize: Option<&'a Path>,
+    pub allow_file: bool,
+}
+
+impl Checkout<'_> {
+    pub(crate) fn render(&self) -> Result<(Revision, String), Failure> {
+        let mut options = source::Options::default();
+        if self.allow_file {
+            options.allow_file = true;
+        }
+        let options = options.ssh_from_env(self.repo).https_from_env(self.repo)?;
+        let revision = match self.commit {
+            Some(commit) => Revision::parse(commit).ok_or("--commit needs the full commit ID")?,
+            None => source::resolve(self.repo, self.reference, &options)?,
+        };
+        let scratch = tempfile::tempdir()?;
+        let checkout = source::fetch(
+            self.repo,
+            &revision,
+            &scratch.path().join("checkout"),
+            &options,
+        )?;
+        let mode = match self.kustomize {
+            Some(binary) => Mode::Kustomize {
+                binary: binary.to_path_buf(),
+            },
+            None => Mode::Plain,
+        };
+        let yaml =
+            render::render(checkout.root(), self.path, &mode, &Limits::default()).map_err(|e| {
+                match e {
+                    // Its message may quote a file, and the file may be a Secret.
+                    RenderError::Kustomize(_) => {
+                        "kustomize failed; run it yourself to see why".into()
+                    }
+                    other => Failure::from(other),
+                }
+            })?;
+        Ok((revision, yaml))
     }
 }
 
