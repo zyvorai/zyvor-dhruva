@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
+use zyvor_dhruva::ai_explain;
+use zyvor_dhruva::ai_review;
+use zyvor_dhruva::ask;
 use zyvor_dhruva::console::{serve as http, Console};
 use zyvor_dhruva::data_loss;
 use zyvor_dhruva::depmap;
@@ -22,9 +25,11 @@ use zyvor_dhruva::health::Health;
 use zyvor_dhruva::incident;
 use zyvor_dhruva::kube::KubeCluster;
 use zyvor_dhruva::mcp;
+use zyvor_dhruva::model::{self, Model};
 use zyvor_dhruva::noise;
 use zyvor_dhruva::plan::{DigestKey, Manifests, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
+use zyvor_dhruva::rollback_advice;
 use zyvor_dhruva::source;
 use zyvor_dhruva::term;
 use zyvor_dhruva::timeline::{self, KubeEvents};
@@ -109,6 +114,18 @@ enum Command {
         #[command(flatten)]
         run: Run,
     },
+    /// Say which commit to roll back to and what a rollback will not revert.
+    /// Changes nothing.
+    RollbackAdvice {
+        #[command(flatten)]
+        target: Target,
+        /// Also send the findings to a model for a plain-language note.
+        #[arg(long)]
+        ai: bool,
+        /// Absolute path of the program that asks the model.
+        #[arg(long, env = zyvor_dhruva::model::COMMAND_VAR)]
+        model_command: Option<PathBuf>,
+    },
     /// Delete an application's objects. Without `--approve` it only shows what
     /// would be deleted. Git is not read.
     Remove {
@@ -180,11 +197,27 @@ enum Command {
         #[arg(long)]
         cluster_messages: bool,
     },
+    /// Have a model turn a question into a read-only query, then run it. The
+    /// model is sent the question and the application names only.
+    Ask {
+        question: String,
+        /// The applications, as for `mcp`.
+        #[arg(long)]
+        config: PathBuf,
+        /// Absolute path of the program that asks the model.
+        #[arg(long, env = model::COMMAND_VAR)]
+        model_command: PathBuf,
+        /// Print the chosen query and do not run it.
+        #[arg(long)]
+        show_query: bool,
+    },
     /// Say in plain words what applying a commit would do, then show the
     /// exact changes. Changes nothing.
     Summarize {
         #[command(flatten)]
         target: Target,
+        #[command(flatten)]
+        ai: ai_review::Args,
     },
     /// Show what depends on what, from files. Reads no cluster.
     Map(depmap::Args),
@@ -310,11 +343,15 @@ enum Explain {
     Plan {
         #[command(flatten)]
         target: Target,
+        #[command(flatten)]
+        ai: ai_explain::Args,
     },
     /// Why the last apply or removal failed, or what is unwell since.
     Apply {
         #[command(flatten)]
         state: AppState,
+        #[command(flatten)]
+        ai: ai_explain::Args,
     },
     /// Why a `VirtualMachineInstanceMigration` failed, or where it stands.
     Migration {
@@ -644,6 +681,11 @@ async fn run(command: Command) -> Result<bool, Failure> {
             );
             Ok(true)
         }
+        Command::RollbackAdvice {
+            target,
+            ai,
+            model_command,
+        } => advise_rollback(target, ai, model_command).await,
         Command::Remove {
             state,
             approve,
@@ -710,8 +752,9 @@ async fn run(command: Command) -> Result<bool, Failure> {
             Ok(true)
         }
         Command::Explain {
-            what: Explain::Plan { target },
+            what: Explain::Plan { target, ai },
         } => {
+            let ai = ai.assistant()?;
             let (revision, yaml) = rendered(&target)?;
             let deployment = deployment(&target, revision, &yaml)?;
             let cluster = cluster().await?;
@@ -720,16 +763,23 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             let (_, explanation) = flow::explain_plan(&cluster, &deployment, &state).await?;
             show_explanation(&explanation);
+            if let Some(ai) = ai {
+                ai.plan(&explanation)?;
+            }
             Ok(true)
         }
         Command::Explain {
-            what: Explain::Apply { state },
+            what: Explain::Apply { state, ai },
         } => {
+            let ai = ai.assistant()?;
             let cluster = cluster().await?;
             let loaded = History::new(&cluster, &state.state_namespace)
                 .load(&state.app)
                 .await?;
             show_explanation(&flow::explain_apply(&cluster, &loaded).await?);
+            if let Some(ai) = ai {
+                ai.apply(&cluster, &loaded).await?;
+            }
             Ok(true)
         }
         Command::Console {
@@ -751,7 +801,14 @@ async fn run(command: Command) -> Result<bool, Failure> {
             config,
             cluster_messages,
         } => serve(config, cluster_messages).await,
-        Command::Summarize { target } => {
+        Command::Ask {
+            question,
+            config,
+            model_command,
+            show_query,
+        } => ask_model(&question, config, model_command, show_query).await,
+        Command::Summarize { target, ai } => {
+            let model = ai.model()?;
             let key = key(target.key_file.clone())?;
             let (revision, yaml) = rendered(&target)?;
             let deployment = deployment(&target, revision, &yaml)?;
@@ -761,6 +818,9 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             let plan = flow::plan(&cluster, &deployment, &state).await?;
             emit_block(&zyvor_dhruva::plain::describe(&plan, &key));
+            if let Some(model) = model {
+                ai_review::print(&model, &plan.preview(&key));
+            }
             Ok(true)
         }
         Command::Map(args) => {
@@ -917,6 +977,63 @@ async fn run(command: Command) -> Result<bool, Failure> {
             Ok(report.clear() && (report.known || !extra.is_empty()))
         }
     }
+}
+
+/// `false` when something asked about could not be read.
+async fn ask_model(
+    question: &str,
+    config: PathBuf,
+    command: PathBuf,
+    show_query: bool,
+) -> Result<bool, Failure> {
+    let source = Configured::read(&config)?;
+    let model = Model::new(command)?;
+    let request = ask::Request::new(question, mcp::Source::apps(&source))?;
+    warn_line!(
+        "ask: sending the question and {} application names to {}",
+        request.apps(),
+        model.program().display()
+    );
+    let query = request.choose(&model)?;
+    say!("query: {}", query.to_json());
+    if show_query {
+        return Ok(true);
+    }
+    let report = ask::run(cluster().await?, &source, &query).await?;
+    emit_block(&report.text);
+    Ok(report.complete)
+}
+
+/// Reads the history and the cluster. Data leaves only with `--ai`.
+async fn advise_rollback(
+    mut target: Target,
+    ai: bool,
+    model_command: Option<PathBuf>,
+) -> Result<bool, Failure> {
+    let model = rollback_advice::model(ai, model_command)?;
+    let cluster = cluster().await?;
+    let state = History::new(&cluster, &target.state_namespace)
+        .load(&target.app)
+        .await?;
+    let commit = flow::rollback_target(&state, target.commit.as_deref())?;
+    target.commit = Some(commit.as_str().to_string());
+    let (revision, yaml) = rendered(&target)?;
+    let deployment = deployment(&target, revision, &yaml)?;
+    let advice = rollback_advice::advise(&cluster, &deployment, &state).await?;
+    emit_block(&advice.text());
+    if let Some(model) = model {
+        let context = advice.bundle();
+        warn_line!(
+            "sending the findings (object names, field paths, commit IDs) to {}",
+            model.program().display()
+        );
+        if context["complete"] != true {
+            warn_line!("not every finding fits or may be sent; the note covers only a part");
+        }
+        let note = tokio::task::block_in_place(|| rollback_advice::note(&model, &context))?;
+        emit_block(&note);
+    }
+    Ok(true)
 }
 
 /// Reads the history, events, status and evidence, and drafts a report.

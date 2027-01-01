@@ -45,6 +45,75 @@ in a Secret (`--state-namespace`), and keeps the digest key in
   application is refused. If a run was killed, add `--resume`, only once you
   know it is dead. The lock covers runs that share a `--state-namespace`.
 
+## A model's explanation
+
+`explain plan` and `explain apply` need no model. If you want one to explain the
+same evidence as well, name a program that asks it and add `--ai`:
+
+```sh
+dhruva explain apply --app shop --ai --model-command /usr/local/bin/ask-model \
+  --ai-record explain.json
+```
+
+The usual output comes first. Then `dhruva` says on standard error that it is
+sending data and to which program, and prints the numbered evidence followed by
+the answer, each of its lines marked with `|`. The model is told to cite those
+numbers and to say "unknown" when the evidence does not settle something.
+Check what it says against them: **it may be wrong**. Its answer changes
+nothing, approves nothing and does not affect the exit code, and a model that
+fails only leaves a note. A citation of a number that exists does not prove
+that the item supports the statement.
+
+The program gets one JSON request, `{"instructions", "context"}`, on standard
+input and writes its answer on standard output, so any model will do, a local one
+included. It must be an absolute path, given with `--model-command` or
+`ZYVOR_DHRUVA_MODEL_COMMAND`. Without `--ai` it is not run. It is ended after two
+minutes and only the first 16 KiB of its answer are read. Its environment holds
+only `PATH`, `HOME` and variables starting `ZYVOR_DHRUVA_MODEL_`, but it runs as
+you and can read your files.
+
+The context holds object names, field paths, who else set a field, what `dhruva`
+recorded and, for `apply`, the cluster's condition, container and event reason
+codes. It holds no manifest value, nothing from inside a Secret and no message
+text from the cluster, so the model knows less than the output above it. It is
+limited to 24 KiB, and text that looks like a credential is withheld, which
+cannot recognise every secret. Names can themselves be sensitive.
+
+`--ai-record FILE` writes the program, the exact request and the answer (as
+read, without surrounding blank space), or why there was none, to a new file
+that only you can read. An existing file is never overwritten, and then nothing
+is sent.
+
+## A model's second look
+
+```sh
+export ZYVOR_DHRUVA_MODEL_COMMAND=/absolute/path/to/your/program
+dhruva summarize --ai --app shop --repo https://github.com/you/repo --path deploy
+```
+
+`summarize` first prints what it always does. With `--ai` it then asks a model,
+through the program given by `--model-command` or
+`ZYVOR_DHRUVA_MODEL_COMMAND`, for a plain summary and further warnings about
+downtime, data loss or privilege. Without `--ai`, nothing is sent. Example
+programs for Ollama and the Anthropic API are in
+[`examples/model/`](../examples/model/README.md).
+
+- **Sent:** object names, field paths, actions, and the risks the rules found,
+  with their reasons (which name containers, disks and capabilities). Redacted
+  and limited to 24 KiB. No values, no manifests, nothing inside a Secret, no
+  cloud-init data and not the plan digest. Names can still say something about
+  your systems. A new object is sent by name only.
+- **The rules are the floor.** The tool's own changes and risks are shown in
+  full. The model's text is shown below them, marked as from a model and
+  possibly wrong, and can remove or lower none of them. Sentences that call
+  something safe are left out; that filter knows only common wording.
+- **Nothing depends on the answer:** not the digest, the exit code or `apply`.
+  If the program fails, the plan is still shown and the command still succeeds.
+  A missing or relative `--model-command` with `--ai` is an error.
+
+The program runs as you and can read your files, so choose it as you would any
+program. It gets `PATH`, `HOME` and variables starting `ZYVOR_DHRUVA_MODEL_`.
+
 ## Drift triage
 
 ```sh
@@ -132,6 +201,36 @@ It does **not** revert data in volumes, disks and databases, anything outside
 the manifests (made by hand, by controllers or by Jobs), objects kept by their
 prune rule, or fields Git does not set.
 
+### Rollback advice
+
+```sh
+dhruva rollback-advice --app shop --repo https://github.com/you/repo --path deploy
+```
+
+Takes the options of `rollback` (without `--approve`) and changes nothing. It
+advises the last successful run of another commit before the current one, or
+looks at `--commit`, and lists what that rollback:
+
+- would put data at risk;
+- is expected to have refused, such as a change to a well-known immutable field;
+- will **not** revert: data in volumes and disks, claims that were deleted and
+  would be made anew, what Jobs did, objects that are kept rather than pruned;
+- cannot be told about: **uncertain**, such as `CustomResourceDefinition` schema
+  changes, drift, and whether a database was migrated.
+
+It uses the history, the rollback plan and the objects in the cluster, with
+fixed rules and no model. It needs no key file, and gives no digest: run the
+`rollback` command it names to see the plan. A short list is not proof that a
+rollback is safe.
+
+With `--ai`, the findings are then sent to a program you choose with
+`--model-command /absolute/path` or `ZYVOR_DHRUVA_MODEL_COMMAND`, and its
+plain-language note is printed after them, marked as from a model and possibly
+wrong. The program is sent object names, field paths and commit IDs, no values
+or digests, as one JSON request on standard input; it writes its answer on
+standard output. It gets only `PATH`, `HOME` and variables starting
+`ZYVOR_DHRUVA_MODEL_`, but it runs as you. Without `--ai` nothing is sent.
+
 **`remove`** previews and, with `--approve`, deletes the objects the history
 tracks for an application. Git is not read.
 
@@ -195,6 +294,45 @@ withheld, which cannot catch every secret.
 
 Text that reads like an instruction to a model, or holds invisible characters,
 is flagged. The flag is advice; it is not what keeps a model harmless.
+
+## Ask in words
+
+```sh
+dhruva ask "which apps have drifted?" --config apps.json \
+  --model-command /absolute/path/ask-model
+```
+
+`--config` is the file `mcp` and `console` take. The model program can also be
+named in `ZYVOR_DHRUVA_MODEL_COMMAND`. It reads one JSON object,
+`{"instructions": ..., "context": ...}`, on standard input and writes its reply
+on standard output; any model will do, a local one included.
+
+The model only chooses one of these queries:
+
+| Query | Prints |
+|---|---|
+| `list_apps` with `all`, `drifted`, `unwell` or `failed` | Applications in that state |
+| `app_status` | What is applied and which objects differ |
+| `app_history` | Deployments, the latest first |
+| `app_drift` | As `dhruva drift` on the configured branch |
+| `explain_app` | As `dhruva explain apply` |
+
+The chosen query is printed first, so check that it is what you meant, then
+what was read from the cluster and Git. Nothing the model wrote is shown other
+than that query. `--show-query` stops after it and reads no cluster. In
+`list_apps`, drifted means the cluster no longer matches what was last applied;
+Git is not read for it, so a newer commit does not count.
+
+**What leaves.** The question, the application names and the list of queries,
+never anything from the cluster or Git. A line on standard error says so each
+time. A question over 400 characters, or one that looks as if it holds a
+credential, is not sent, which cannot catch every secret.
+
+**What it cannot do.** The reply must be exactly one of the queries above, about
+a configured application, or it is refused and nothing is run. None of them
+approves, applies or changes anything, and the cluster is held read-only. The
+model program itself gets no credential variables, but it runs as you and can
+read your files, so choose it as you would any program.
 
 ## Compare two environments
 
@@ -388,6 +526,7 @@ that an upgrade is safe.
 |---|---|
 | `vm_migration` | Whether a KubeVirt VM can live migrate, and why a migration failed |
 | `data_loss` | Disks, claims and snapshots a plan would destroy or orphan |
+| `rollback_advice` | Which commit to roll back to, and what a rollback will not revert |
 | `audit` | Audits one commit and drafts audit-only policies |
 | `lint` | Checks KubeVirt machines and cloud-init data in one commit |
 | `source` | Resolves a branch or tag to a commit and fetches exactly that, treating the repository as hostile |
@@ -397,6 +536,9 @@ that an upgrade is safe.
 | `flow` | Joins the parts and applies only the approved plan; status, rollback, removal and explanations |
 | `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
 | `advice`, `mcp` | Redacted, limited, untrusted context for agents, and a read-only MCP server |
+| `model`, `ai_explain` | A model's explanation beside that of `explain`, only when asked for |
+
+| `ask` | A question turned by a model into one of a few read-only queries |
 | `noise` | Suggests reviewable rules for fields that differ on every plan |
 | `compare` | Differences between two environments, sorted into likely mistakes and likely intended |
 | `upgrade` | Removed and deprecated APIs and `CustomResourceDefinition` changes |

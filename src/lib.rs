@@ -10,6 +10,10 @@
 //! for a real API server, and `job` builds the Job a deployment runs in.
 
 pub mod advice;
+#[cfg(unix)]
+pub mod ai_explain;
+pub mod ai_review;
+pub mod ask;
 pub mod audit;
 pub mod cluster;
 pub mod compare;
@@ -29,6 +33,7 @@ pub mod job;
 pub mod kube;
 pub mod lint;
 pub mod mcp;
+pub mod model;
 pub mod noise;
 pub mod object;
 pub mod plain;
@@ -36,6 +41,7 @@ pub mod plan;
 pub mod prune;
 pub mod render;
 pub mod revision;
+pub mod rollback_advice;
 #[cfg(unix)]
 pub mod source;
 pub mod term;

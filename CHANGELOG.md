@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- `explain plan` and `explain apply`: with `--ai` and `--model-command`, a
+  model also explains the evidence, citing it. It gets no values or cluster
+  messages and decides nothing; `--ai-record` keeps what was sent and answered.
+- `summarize --ai`: optionally, a model's summary and further warnings about
+  downtime, data loss or privilege, through a program you choose. It is sent no
+  values, and it changes nothing the rules say. Example programs for Ollama and
+  the Anthropic API are in `examples/model/`.
+- `dhruva ask`: a model turns a question into one of a few read-only queries,
+  which runs with your credentials and prints what was read. The model is sent
+  the question and application names only, and cannot change anything.
+- `rollback-advice`: which commit to roll back to, and what a rollback will not
+  revert or cannot be told. Reads only; `--ai` adds a model's note.
 - `dhruva lint`: checks the KubeVirt machines and cloud-init data of one
   commit for passwords and keys, SSH password login, containerDisks, missing
   sizes and contradicting run settings, without showing what it found.
