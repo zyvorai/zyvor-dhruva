@@ -37,6 +37,7 @@ pub mod plan;
 pub mod prune;
 pub mod render;
 pub mod revision;
+pub mod rollback_advice;
 #[cfg(unix)]
 pub mod source;
 pub mod term;

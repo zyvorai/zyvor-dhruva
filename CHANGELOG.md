@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `rollback-advice`: which commit to roll back to, and what a rollback will not
+  revert or cannot be told. Reads only; `--ai` adds a model's note.
 - `dhruva lint`: checks the KubeVirt machines and cloud-init data of one
   commit for passwords and keys, SSH password login, containerDisks, missing
   sizes and contradicting run settings, without showing what it found.
