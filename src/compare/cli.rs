@@ -73,6 +73,7 @@ fn load(origin: &Origin<'_>, args: &CompareArgs) -> Result<(Revision, Manifests)
     if args.allow_file {
         options.allow_file = true;
     }
+    let options = options.ssh_from_env(origin.repo);
     let revision = match origin.commit {
         Some(commit) => Revision::parse(commit).ok_or("a commit needs the full commit ID")?,
         None => source::resolve(origin.repo, origin.reference, &options)?,

@@ -44,6 +44,31 @@ pub struct Options {
     pre_args: Vec<OsString>,
 }
 
+/// Names the private key file for `ssh://` URLs. See [`Options::ssh_from_env`].
+pub const SSH_KEY_VAR: &str = "ZYVOR_DHRUVA_SSH_KEY";
+/// Names the known hosts file for `ssh://` URLs.
+pub const SSH_KNOWN_HOSTS_VAR: &str = "ZYVOR_DHRUVA_SSH_KNOWN_HOSTS";
+
+impl Options {
+    /// For an `ssh://` URL, takes the key and known hosts files from
+    /// [`SSH_KEY_VAR`] and [`SSH_KNOWN_HOSTS_VAR`]. Both are needed.
+    pub fn ssh_from_env(self, url: &str) -> Self {
+        self.ssh_from(url, |name| std::env::var_os(name))
+    }
+
+    fn ssh_from(mut self, url: &str, var: impl Fn(&str) -> Option<OsString>) -> Self {
+        if url.starts_with("ssh://") {
+            if let (Some(key), Some(hosts)) = (var(SSH_KEY_VAR), var(SSH_KNOWN_HOSTS_VAR)) {
+                self.credentials = Some(Credentials::Ssh {
+                    key: key.into(),
+                    known_hosts: hosts.into(),
+                });
+            }
+        }
+        self
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
@@ -421,7 +446,7 @@ impl<'a> Remote<'a> {
         match (&options.credentials, scheme) {
             (None, Scheme::Https | Scheme::File) => {}
             (None, Scheme::Ssh) => {
-                return Err(SourceError::Credentials("ssh needs a key and known hosts"))
+                return Err(SourceError::Credentials("ssh needs a key and known hosts: set ZYVOR_DHRUVA_SSH_KEY and ZYVOR_DHRUVA_SSH_KNOWN_HOSTS"))
             }
             (Some(Credentials::Https { username, token }), Scheme::Https) => {
                 let bad = |s: &str| s.chars().any(char::is_control);

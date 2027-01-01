@@ -37,6 +37,9 @@ in a Secret (`--state-namespace`), and keeps the digest key in
 - A field changed with `kubectl` shows in the plan as drift. Overwriting it needs
   `--force-conflicts`.
 - `--kustomize /path/to/kustomize` renders with Kustomize.
+- For an `ssh://` repository, set `ZYVOR_DHRUVA_SSH_KEY` and
+  `ZYVOR_DHRUVA_SSH_KNOWN_HOSTS` to the absolute paths of a private key without
+  a passphrase and a known hosts file. No SSH agent or `~/.ssh/config` is used.
 - An application name is up to 63 lowercase letters, digits and hyphens.
 - A commit with no manifests is refused by `apply`. To delete an application,
   use `remove`.

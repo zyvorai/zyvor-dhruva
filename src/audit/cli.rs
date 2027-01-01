@@ -68,6 +68,7 @@ impl Args {
         if self.allow_file {
             options.allow_file = true;
         }
+        let options = options.ssh_from_env(&self.repo);
         let revision = match &self.commit {
             Some(commit) => Revision::parse(commit).ok_or("--commit needs the full commit ID")?,
             None => source::resolve(&self.repo, &self.reference, &options)?,
