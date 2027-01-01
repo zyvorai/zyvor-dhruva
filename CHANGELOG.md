@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `vm-migratable`: whether a KubeVirt VM can live migrate and why not, or that
+  it is uncertain. `explain migration`: why a migration failed. Both only read.
 - `data-loss`: the disks, claims and snapshots a plan would destroy or orphan,
   from the cluster's owner references and reclaim and deletion policies.
 - Fixed: private `https://` repositories could not be read from the command

@@ -20,7 +20,7 @@ use ::kube::{Client, Resource};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 
-use crate::cluster::{Cluster, ClusterError, Evidence, Exclusive, Inventory, Listing};
+use crate::cluster::{Cluster, ClusterError, Evidence, Exclusive, Inventory, Listing, Nodes};
 use crate::object::ObjectRef;
 
 /// The server-side apply field manager of this engine.
@@ -331,6 +331,24 @@ fn unserved(error: &::kube::Error) -> bool {
         ::kube::Error::Discovery(_) => true,
         ::kube::Error::Api(status) => status.code == 404,
         _ => false,
+    }
+}
+
+impl Nodes for KubeCluster {
+    async fn nodes(&self) -> Result<(Vec<Value>, bool), ClusterError> {
+        let request = Request::new("/api/v1/nodes")
+            .list(&ListParams::default().limit(LISTED))
+            .map_err(text)?;
+        let body = self.client.request_text(request).await.map_err(failure)?;
+        let mut list = parse(&body)?;
+        let more = list
+            .pointer("/metadata/continue")
+            .and_then(Value::as_str)
+            .is_some_and(|token| !token.is_empty());
+        match list["items"].take() {
+            Value::Array(items) => Ok((items, more)),
+            _ => Err(ClusterError("the node list has no items".into())),
+        }
     }
 }
 

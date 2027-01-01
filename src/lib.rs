@@ -41,8 +41,9 @@ pub mod term;
 pub mod timeline;
 pub mod upgrade;
 pub mod vm_health;
+pub mod vm_migration;
 
-pub use cluster::{Cluster, ClusterError, Evidence, Exclusive, Inventory, Listing};
+pub use cluster::{Cluster, ClusterError, Evidence, Exclusive, Inventory, Listing, Nodes};
 pub use diff::{diff, Change, FieldChange, FieldOp, Segment};
 pub use engine::{Engine, Options, Request, SyncError};
 pub use health::{health, Health};

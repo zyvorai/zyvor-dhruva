@@ -125,6 +125,13 @@ pub trait Inventory: Cluster {
     ) -> impl Future<Output = Result<Option<Listing>, ClusterError>> + Send;
 }
 
+/// The nodes of the cluster, for whether a virtual machine has somewhere to go.
+/// Read only.
+pub trait Nodes: Cluster {
+    /// The nodes, and whether there may be more than were read.
+    fn nodes(&self) -> impl Future<Output = Result<(Vec<Value>, bool), ClusterError>> + Send;
+}
+
 impl<C: Exclusive> Exclusive for &C {
     async fn create(&self, object: &Value) -> Result<bool, ClusterError> {
         (**self).create(object).await

@@ -52,4 +52,11 @@ dhruva data-loss --app db --repo https://github.com/you/repo --path vms \
   --namespace shop --allow-kind kubevirt.io/VirtualMachine
 ```
 
+Before draining a node, `vm-migratable` says whether each VM can live migrate
+and why not, or that it is uncertain:
+
+```sh
+dhruva vm-migratable db -n shop
+```
+
 Next: [review in CI](04-review-in-ci.md).
