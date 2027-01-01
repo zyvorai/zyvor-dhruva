@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
 use zyvor_dhruva::ai_explain;
+use zyvor_dhruva::ai_review;
 use zyvor_dhruva::console::{serve as http, Console};
 use zyvor_dhruva::data_loss;
 use zyvor_dhruva::depmap;
@@ -186,6 +187,8 @@ enum Command {
     Summarize {
         #[command(flatten)]
         target: Target,
+        #[command(flatten)]
+        ai: ai_review::Args,
     },
     /// Show what depends on what, from files. Reads no cluster.
     Map(depmap::Args),
@@ -764,7 +767,8 @@ async fn run(command: Command) -> Result<bool, Failure> {
             config,
             cluster_messages,
         } => serve(config, cluster_messages).await,
-        Command::Summarize { target } => {
+        Command::Summarize { target, ai } => {
+            let model = ai.model()?;
             let key = key(target.key_file.clone())?;
             let (revision, yaml) = rendered(&target)?;
             let deployment = deployment(&target, revision, &yaml)?;
@@ -774,6 +778,9 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             let plan = flow::plan(&cluster, &deployment, &state).await?;
             emit_block(&zyvor_dhruva::plain::describe(&plan, &key));
+            if let Some(model) = model {
+                ai_review::print(&model, &plan.preview(&key));
+            }
             Ok(true)
         }
         Command::Map(args) => {
