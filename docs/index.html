@@ -1,0 +1,108 @@
+<!doctype html>
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zyvor Dhruva: apply only what you approved</title>
+<meta name="description" content="GitOps for Kubernetes and KubeVirt that applies only the commit you approved.">
+<meta property="og:image" content="social.png">
+<script>try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+:root{color-scheme:light;--bg:#fff;--alt:#f5f5f7;--card:#fff;--ink:#1d1d1f;--sub:#6e6e73;--line:rgba(0,0,0,.08);--blue:#0071e3;--link:#0066cc;--green:#1d9d48;--amber:#b86e00;--nav:rgba(255,255,255,.72);--star:#f5a300;--shadow:0 10px 40px rgba(0,0,0,.07)}
+:root[data-theme=dark]{color-scheme:dark;--bg:#000;--alt:#0d0d0f;--card:#161617;--ink:#f5f5f7;--sub:#86868b;--line:rgba(255,255,255,.1);--blue:#0a84ff;--link:#2997ff;--green:#30d158;--amber:#ffd60a;--nav:rgba(0,0,0,.72);--star:#fff2c9;--shadow:none}
+@media (prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;--bg:#000;--alt:#0d0d0f;--card:#161617;--ink:#f5f5f7;--sub:#86868b;--line:rgba(255,255,255,.1);--blue:#0a84ff;--link:#2997ff;--green:#30d158;--amber:#ffd60a;--nav:rgba(0,0,0,.72);--star:#fff2c9;--shadow:none}}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font:17px/1.47 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+nav{position:sticky;top:0;z-index:9;background:var(--nav);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid var(--line)}
+nav div{max-width:1024px;margin:auto;height:48px;padding:0 20px;display:flex;align-items:center;gap:26px;font-size:13px}
+nav b{font-size:17px;margin-right:auto}nav a{color:var(--ink);opacity:.8}
+#theme{font:inherit;color:var(--ink);background:var(--alt);border:1px solid var(--line);border-radius:99px;padding:4px 12px;cursor:pointer;min-width:74px}
+section{padding:110px 20px;text-align:center}section.alt{background:var(--alt)}
+.wrap{max-width:1024px;margin:auto}
+h1{font-size:clamp(44px,8vw,88px);line-height:1.05;letter-spacing:-.03em;font-weight:700}
+h2{font-size:clamp(34px,5vw,56px);line-height:1.08;letter-spacing:-.025em}
+h3{font-size:24px;letter-spacing:-.01em;margin-bottom:8px}
+.grad{background:linear-gradient(90deg,#ff9f0a,#ff375f,#bf5af2,#0a84ff,#ff9f0a);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:g 8s linear infinite}
+@keyframes g{to{background-position:-200% 0}}
+.lead{font-size:clamp(19px,2.4vw,26px);color:var(--sub);max-width:700px;margin:20px auto 0}
+.cta{margin-top:32px;display:flex;gap:24px;justify-content:center;align-items:center;flex-wrap:wrap}
+.btn{background:var(--blue);color:#fff;border:0;border-radius:99px;padding:12px 26px;font:inherit;cursor:pointer;transition:transform .15s}
+.btn:hover{transform:scale(1.04);text-decoration:none}.btn:disabled{opacity:.35;cursor:default;transform:none}
+.sky{position:relative;width:260px;height:260px;margin:0 auto -20px}
+.sky svg{width:100%;height:100%;overflow:visible}
+.orbit{transform-origin:130px 130px;animation:spin linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.demo{max-width:760px;margin:56px auto 0;background:var(--card);border:1px solid var(--line);border-radius:28px;box-shadow:var(--shadow);text-align:left;overflow:hidden}
+.tabs{display:flex;gap:4px;margin:18px auto 0;width:max-content;background:var(--alt);padding:4px;border-radius:99px}
+.tabs button{font:inherit;font-size:14px;border:0;background:none;color:var(--sub);padding:6px 22px;border-radius:99px;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.18)}
+.pane{padding:28px 32px 32px;min-height:290px;font:14px/2 "SF Mono",Menlo,Consolas,monospace;overflow-x:auto;white-space:nowrap}
+.pane .line{animation:in .45s both}@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.pane .btn{margin-top:18px;font:16px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+.dim{color:var(--sub)}.ok{color:var(--green)}.warn{color:var(--amber)}.hi{color:var(--link)}
+.bento{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:52px;text-align:left}
+.card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:32px;color:var(--ink);box-shadow:var(--shadow);transition:transform .25s,opacity .6s;display:flex;flex-direction:column}
+.card:hover{transform:translateY(-5px);text-decoration:none}.card.wide{grid-column:span 2}.card p{color:var(--sub)}.more{color:var(--link);margin-top:auto;padding-top:18px;font-size:15px}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:52px;text-align:left}
+.steps div{border-top:2px solid var(--line);padding-top:18px;color:var(--sub)}.steps b{display:block;color:var(--ink);font-size:20px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px 28px;text-align:left;overflow-x:auto;font:14px/1.9 "SF Mono",Menlo,monospace;margin:40px auto 0;max-width:760px}
+footer{padding:36px 20px;font-size:12px;color:var(--sub);text-align:center;border-top:1px solid var(--line)}
+.js .reveal{opacity:0}.js .reveal.seen{opacity:1}
+@media (max-width:760px){.bento,.steps{grid-template-columns:1fr}.card.wide{grid-column:auto}nav .hide{display:none}section{padding:72px 20px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<nav><div><b>Dhruva</b><a class="hide" href="#features">Features</a><a class="hide" href="#how">How it works</a><a class="hide" href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/README.md">Tutorials</a><a href="https://github.com/zyvorai/zyvor-dhruva">GitHub</a><button id="theme" aria-label="Change colour theme">Auto</button></div></nav>
+<section>
+<div class="sky" aria-hidden="true"><svg viewBox="0 0 260 260"></svg></div>
+<h1>Apply only<br><span class="grad">what you approved.</span></h1>
+<p class="lead">Dhruva is GitOps for Kubernetes and virtual machines. One commit, previewed, approved by digest, then applied.</p>
+<div class="cta"><a class="btn" href="#start">Get started</a><a href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/tutorials/01-first-deployment.md">Your first deployment ›</a></div>
+<div class="demo">
+<div class="tabs" role="tablist"><button role="tab">Plan</button><button role="tab">Approve</button><button role="tab">Apply</button></div>
+<div class="pane" aria-live="polite"></div>
+</div>
+<p class="dim" style="font-size:12px;margin-top:14px">An illustration, not a live cluster.</p>
+</section>
+<section class="alt" id="features"><div class="wrap"><h2>Careful by design.</h2><p class="lead">What you need around a deployment, without handing over the decision.</p><div class="bento"><a class="card wide reveal" href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/guide.md#plan-and-apply"><h3>Approve, then apply</h3><p>One exact commit from preview to apply. If anything changed, the digest no longer matches and nothing happens.</p><span class="more">Learn more ›</span></a><a class="card  reveal" href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/tutorials/03-virtual-machines.md"><h3>Virtual machines</h3><p>KubeVirt health, restart needs, and a running VM written out for Git.</p><span class="more">Learn more ›</span></a><a class="card  reveal" href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/guide.md#what-the-preview-warns-about"><h3>Safe pruning</h3><p>Nothing that holds data is deleted unless it says so and you name it.</p><span class="more">Learn more ›</span></a><a class="card wide reveal" href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/tutorials/02-drift.md"><h3>Drift triage</h3><p>Which fields differ, who wrote them, and whether to adopt or revert. Nothing is ignored for you.</p><span class="more">Learn more ›</span></a><a class="card  reveal" href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/tutorials/05-troubleshooting.md"><h3>After an apply</h3><p>Status, rollback, remove and explanations that quote evidence. No AI.</p><span class="more">Learn more ›</span></a><a class="card  reveal" href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/tutorials/04-review-in-ci.md"><h3>Review before merge</h3><p>Audit a repository and compare two environments, with no cluster.</p><span class="more">Learn more ›</span></a><a class="card  reveal" href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/tutorials/07-agents.md"><h3>Read-only MCP</h3><p>Assistants can read deployments. No tool approves or changes anything.</p><span class="more">Learn more ›</span></a></div></div></section>
+<section id="how"><div class="wrap"><h2>Four steps. No surprises.</h2><div class="steps">
+<div><b>Plan</b>Resolve one commit, render it and compare it with the cluster.</div>
+<div><b>Approve</b>Read the changes and risks. The digest stands for that exact plan.</div>
+<div><b>Apply</b>Plan again. Apply by wave only if the digest still matches.</div>
+<div><b>Prove</b>Wait for health, prune after success and keep the history.</div></div></div></section>
+<section class="alt" id="start"><div class="wrap"><h2>Three commands to start.</h2><p class="lead">Early software: tried on test clusters, never run in production. No server or web console yet.</p>
+<pre>git clone https://github.com/zyvorai/zyvor-dhruva.git
+cd zyvor-dhruva &amp;&amp; cargo install --path . --features cli
+dhruva plan --app shop --repo https://github.com/you/repo --path deploy</pre>
+<div class="cta"><a href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/install.md">Install guide ›</a><a href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/guide.md">Every command ›</a></div></div></section>
+<footer>Source visible, not open source: <a href="https://github.com/zyvorai/zyvor-dhruva/blob/main/LICENSE">Zyvor Production Licence v2.0</a>. A paid Order is required before the first copy, build or use.<br>Copyright © 2026 Zyvor AI Labs Private Limited · <a href="https://zyvor.dev">zyvor.dev</a></footer>
+<script>
+(function(){
+var root=document.documentElement,btn=document.getElementById('theme'),modes=['auto','light','dark'];
+function cur(){return root.dataset.theme||'auto'}
+function label(){var m=cur();btn.textContent=m[0].toUpperCase()+m.slice(1)}
+btn.onclick=function(){var m=modes[(modes.indexOf(cur())+1)%3];if(m==='auto')delete root.dataset.theme;else root.dataset.theme=m;try{localStorage.setItem('theme',m)}catch(e){}label()};label();
+var ns='http://www.w3.org/2000/svg',svg=document.querySelector('.sky svg'),cols=['#ff9f0a','#ff375f','#bf5af2','#0a84ff'];
+function el(n,a,p){var e=document.createElementNS(ns,n);for(var k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e}
+[34,58,84,112].forEach(function(r,i){el('circle',{cx:130,cy:130,r:r,fill:'none',stroke:'currentColor','stroke-opacity':.1});var g=el('g',{class:'orbit'});g.style.animationDuration=(9+i*6)+'s';el('path',{d:'M'+(130+r)+' 130A'+r+' '+r+' 0 0 1 '+(130-r*.5)+' '+(130+r*.866),fill:'none',stroke:cols[i],'stroke-width':2,'stroke-linecap':'round'},g);el('circle',{cx:130-r*.5,cy:130+r*.866,r:4,fill:cols[i]},g)});
+el('path',{d:'M130 98l3 25 9-9-5 13 25 3-25 3 5 13-9-9-3 25-3-25-9 9 5-13-25-3 25-3-5-13 9 9z',style:'fill:var(--star)'});
+var pane=document.querySelector('.pane'),tabs=document.querySelectorAll('[role=tab]'),timer,touched=false;
+var views=[
+['<span class="dim">$</span> dhruva plan --app shop …','<span class="dim">commit</span> <span class="hi">e1cc24d81d15</span>','<span class="warn">update</span>  Deployment/shop/web','<span class="ok">create</span>  VirtualMachine/shop/db','<span class="hi">keep</span>    PersistentVolumeClaim/shop/data'],
+['<span class="dim">Nothing has changed in the cluster yet.</span>','commit  <span class="hi">e1cc24d81d15</span>','digest  <span class="warn">66be15e60178…</span>','<button class="btn" data-go="2">Approve this plan</button>'],
+['<span class="dim">$</span> dhruva apply --app shop … --approve <span class="warn">66be15e60178…</span>','<span class="dim">planned again: the digest matches</span>','<span class="ok">✓</span> wave 1  applied, healthy','<span class="ok">✓</span> wave 2  applied, healthy','<span class="ok">✓ exactly what you approved</span>']];
+function show(i){tabs.forEach(function(t,j){t.setAttribute('aria-selected',i===j)});pane.innerHTML=views[i].map(function(l,k){return '<div class="line" style="animation-delay:'+k*.16+'s">'+l+'</div>'}).join('')}
+function stop(){touched=true;clearInterval(timer)}
+tabs.forEach(function(t,i){t.onclick=function(){stop();show(i)}});
+pane.onclick=function(e){var g=e.target.getAttribute('data-go');if(g){stop();show(+g)}};
+var n=0;show(0);
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches)timer=setInterval(function(){if(!touched){n=(n+1)%3;show(n)}},4200);
+if('IntersectionObserver' in window){root.classList.add('js');var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('seen');io.unobserve(e.target)}})});document.querySelectorAll('.reveal').forEach(function(c){io.observe(c)})}
+})();
+</script>
+</body>
+</html>
