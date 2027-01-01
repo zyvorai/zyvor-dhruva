@@ -1,6 +1,6 @@
 # Dhruva
 
-![Dhruva: GitOps that applies only what you approved](docs/social.png)
+![Dhruva: GitOps that applies only what you approved](docs/social.svg)
 
 *Dhruva* (ध्रुव) is the pole star: the sky turns around it and it stays put, as
 a deployment stays on the one commit you approved.
