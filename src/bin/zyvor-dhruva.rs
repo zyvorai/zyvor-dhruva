@@ -177,6 +177,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Write a running VM as a manifest to commit to Git. Changes nothing.
+    ImportVm {
+        name: String,
+        #[arg(long, short = 'n', default_value = "default")]
+        namespace: String,
+        /// Accept cloud-init data written inline, if it holds no credential.
+        #[arg(long)]
+        allow_inline_user_data: bool,
+    },
     /// Compare two environments' manifests. Reads Git only.
     Compare(Box<zyvor_dhruva::compare::cli::CompareArgs>),
     /// Check a commit for removed Kubernetes APIs and risky CRD changes.
@@ -698,6 +707,11 @@ async fn run(command: Command) -> Result<bool, Failure> {
             namespace,
             json,
         } => vm_health(&namespace, &names, json).await,
+        Command::ImportVm {
+            name,
+            namespace,
+            allow_inline_user_data,
+        } => import_vm(&namespace, &name, allow_inline_user_data).await,
         Command::Compare(args) => {
             zyvor_dhruva::compare::cli::run(&args)?;
             Ok(true)
@@ -1156,6 +1170,27 @@ async fn vm_health(namespace: &str, names: &[String], json: bool) -> Result<bool
         }
     }
     Ok(fine)
+}
+
+/// The manifest goes to standard output, the notes to standard error.
+async fn import_vm(namespace: &str, name: &str, allow_inline: bool) -> Result<bool, Failure> {
+    let target = zyvor_dhruva::object::ObjectRef {
+        api_version: "kubevirt.io/v1".into(),
+        kind: "VirtualMachine".into(),
+        namespace: namespace.into(),
+        name: name.into(),
+    };
+    let cluster = cluster().await?;
+    let Some(live) = zyvor_dhruva::cluster::Cluster::get(&cluster, &target).await? else {
+        return Err(format!("{namespace}/{name}: no such VirtualMachine").into());
+    };
+    let found = zyvor_dhruva::import::virtual_machine(&live, allow_inline)?;
+    // The import refuses hidden characters, so the text is safe as it is.
+    print!("{}", serde_norway::to_string(&found.manifest)?);
+    for note in &found.notes {
+        warn_line!("note: {note}");
+    }
+    Ok(true)
 }
 
 fn summary(preview: &Value) {
