@@ -535,3 +535,19 @@ fn base64_matches_known_values() {
         assert_eq!(base64(text.as_bytes()), encoded);
     }
 }
+
+#[test]
+fn ssh_credentials_come_from_both_variables_and_only_for_ssh() {
+    let both = |name: &str| Some(OsString::from(format!("/k/{name}")));
+    let key_only = |name: &str| (name == SSH_KEY_VAR).then(|| OsString::from("/k/id"));
+    let ssh = "ssh://git@example.com/repo";
+
+    let found = Options::default().ssh_from(ssh, both).credentials;
+    assert!(matches!(found, Some(Credentials::Ssh { .. })));
+    assert!(Options::default()
+        .ssh_from(ssh, key_only)
+        .credentials
+        .is_none());
+    let https = Options::default().ssh_from("https://example.com/repo", both);
+    assert!(https.credentials.is_none());
+}

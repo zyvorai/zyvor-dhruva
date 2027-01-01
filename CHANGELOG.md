@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: `ssh://` repositories always failed from the command line. Name the key
+  and known hosts files in `ZYVOR_DHRUVA_SSH_KEY` and
+  `ZYVOR_DHRUVA_SSH_KNOWN_HOSTS`.
 - `import-vm`: a running VM as a manifest to commit to Git, refused when it
   would put a secret there.
 - Output: control and invisible characters in text from a repository or a
