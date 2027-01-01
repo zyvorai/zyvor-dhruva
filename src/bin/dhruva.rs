@@ -150,8 +150,6 @@ enum Command {
         #[command(subcommand)]
         what: Explain,
     },
-    /// Serve the Model Context Protocol on standard input and output, for an
-    /// agent to read. It cannot approve or change anything.
     /// Serve a web console that shows applications, plans and drift. It only
     /// reads.
     Console {
@@ -171,6 +169,8 @@ enum Command {
         #[arg(long, requires = "tls_cert")]
         tls_key: Option<PathBuf>,
     },
+    /// Serve the Model Context Protocol on standard input and output, for an
+    /// agent to read. It cannot approve or change anything.
     Mcp {
         /// JSON file naming the applications the agent may ask about.
         #[arg(long)]

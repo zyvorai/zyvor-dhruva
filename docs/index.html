@@ -51,11 +51,20 @@ h3{font-size:24px;letter-spacing:-.01em;margin-bottom:8px}
 pre{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px 28px;text-align:left;overflow-x:auto;font:14px/1.9 "SF Mono",Menlo,monospace;margin:40px auto 0;max-width:760px}
 footer{padding:36px 20px;font-size:12px;color:var(--sub);text-align:center;border-top:1px solid var(--line)}
 .js .reveal{opacity:0}.js .reveal.seen{opacity:1}
+.tile{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;color:#fff;margin-bottom:18px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);transition:transform .3s}
+.tile svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.card:hover .tile{transform:rotate(-8deg) scale(1.1)}
+.aurora{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:-1}
+.aurora i{position:absolute;width:50vmax;height:50vmax;border-radius:50%;filter:blur(70px);opacity:.16;animation:drift 22s ease-in-out infinite alternate}
+.aurora i:first-child{background:#0a84ff;top:-20vmax;left:-14vmax}.aurora i:last-child{background:#bf5af2;bottom:-22vmax;right:-12vmax;animation-delay:-9s}
+@keyframes drift{to{transform:translate(9vmax,6vmax) scale(1.2)}}
+.steps div{transition:border-color .4s,transform .25s}.steps div:hover{border-color:var(--blue);transform:translateY(-4px)}
 @media (max-width:760px){.bento,.steps{grid-template-columns:1fr}.card.wide{grid-column:auto}nav .hide{display:none}section{padding:72px 20px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
+<div class="aurora" aria-hidden="true"><i></i><i></i></div>
 <nav><div><b>Dhruva</b><a class="hide" href="#features">Features</a><a class="hide" href="#how">How it works</a><a class="hide" href="https://github.com/zyvorai/zyvor-dhruva/blob/main/docs/README.md">Tutorials</a><a href="https://github.com/zyvorai/zyvor-dhruva">GitHub</a><button id="theme" aria-label="Change colour theme">Auto</button></div></nav>
 <section>
 <div class="sky" aria-hidden="true"><svg viewBox="0 0 260 260"></svg></div>
@@ -90,6 +99,12 @@ var ns='http://www.w3.org/2000/svg',svg=document.querySelector('.sky svg'),cols=
 function el(n,a,p){var e=document.createElementNS(ns,n);for(var k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e}
 [34,58,84,112].forEach(function(r,i){el('circle',{cx:130,cy:130,r:r,fill:'none',stroke:'currentColor','stroke-opacity':.1});var g=el('g',{class:'orbit'});g.style.animationDuration=(9+i*6)+'s';el('path',{d:'M'+(130+r)+' 130A'+r+' '+r+' 0 0 1 '+(130-r*.5)+' '+(130+r*.866),fill:'none',stroke:cols[i],'stroke-width':2,'stroke-linecap':'round'},g);el('circle',{cx:130-r*.5,cy:130+r*.866,r:4,fill:cols[i]},g)});
 el('path',{d:'M130 98l3 25 9-9-5 13 25 3-25 3 5 13-9-9-3 25-3-25-9 9 5-13-25-3 25-3-5-13 9 9z',style:'fill:var(--star)'});
+var icons=[['M12 3l8 3v5.5c0 4.8-3.2 8-8 9.5-4.8-1.5-8-4.7-8-9.5V6zM8.5 12l2.5 2.5 4.5-4.5','#4fb2ff','#0062d6'],
+['M3 5h18v11H3zM8 20h8M12 16v4','#d08bff','#6b3fd4'],['M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5','#ff7b72','#d11f36'],
+['M7 4v12M4 7h6M14 17h6M17 4l-9 16','#ffc247','#e06c00'],['M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3.2 2','#5ee07f','#14913a'],
+['M4.5 12.5l4.8 4.8L19.5 7','#55d8e6','#0a7f9e'],['M4 5h16v11H10l-5 4v-4H4zM8.5 10.5h7','#ff8ab5','#c81e63']];
+document.querySelectorAll('.bento .card').forEach(function(c,i){var d=icons[i%icons.length],t=document.createElement('span');t.className='tile';t.style.background='linear-gradient(160deg,'+d[1]+','+d[2]+')';
+var s=document.createElementNS(ns,'svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');el('path',{d:d[0]},s);t.appendChild(s);c.insertBefore(t,c.firstChild)});
 var pane=document.querySelector('.pane'),tabs=document.querySelectorAll('[role=tab]'),timer,touched=false;
 var views=[
 ['<span class="dim">$</span> dhruva plan --app shop …','<span class="dim">commit</span> <span class="hi">e1cc24d81d15</span>','<span class="warn">update</span>  Deployment/shop/web','<span class="ok">create</span>  VirtualMachine/shop/db','<span class="hi">keep</span>    PersistentVolumeClaim/shop/data'],

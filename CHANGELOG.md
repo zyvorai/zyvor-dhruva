@@ -14,6 +14,9 @@
   `ZYVOR_DHRUVA_GIT_HOST`, the one host the token is sent to.
 - `incident`: a Markdown draft of an incident report from the timeline, history,
   status and explanation. No model, and nothing is published.
+- Console: a new sign-in page that says where the token comes from, icons,
+  motion and a sign-out button. Fixed: `--help` showed the text for `mcp` under
+  `console`.
 - `dhruva console`: a read-only web console with applications, objects,
   history, plan, drift and explanations, in light and dark.
 - The command is now `dhruva` (was `zyvor-dhruva`). The library, field manager,
