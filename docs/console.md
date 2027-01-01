@@ -39,6 +39,19 @@ kubectl apply -n shop -f docs/console-rbac-namespace.yaml
 The files: [console-rbac.yaml](console-rbac.yaml),
 [console-rbac-namespace.yaml](console-rbac-namespace.yaml).
 
+## Signing in
+
+There are no user names or passwords: the access token is the content of the
+`--token-file` file. Whoever runs the console reads it with `cat token` and
+passes it to those who may look. The sign-in page says the same.
+
+- **Replace it** by writing a new token to the file and restarting the console.
+  Everyone signed in has to sign in again.
+- **Running under systemd or in a container**, the file is wherever the unit or
+  manifest points `--token-file`; `ZYVOR_DHRUVA_CONSOLE_TOKEN_FILE` also names it.
+- **"That token was not accepted"** means it differs from the file the console
+  read when it started. Check for a partial copy, or restart after editing.
+
 ## What it does not send
 
 Values of manifests and live objects, Secrets, the plan digest, and the free

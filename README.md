@@ -12,7 +12,7 @@
 ![KubeVirt](https://img.shields.io/badge/KubeVirt-VMs-00a4b4)
 [![License: Zyvor Production Licence v2.0](https://img.shields.io/badge/license-Zyvor_Production_Licence_v2.0-0071e3)](LICENSE)
 
-[Quickstart](#quickstart) &nbsp;·&nbsp; [Tutorials](docs/README.md) &nbsp;·&nbsp; [Guide](docs/guide.md) &nbsp;·&nbsp; [Architecture](docs/architecture.md)
+[Quickstart](#quickstart) &nbsp;·&nbsp; [Use cases](#use-cases) &nbsp;·&nbsp; [Web console](#web-console) &nbsp;·&nbsp; [Tutorials](docs/README.md) &nbsp;·&nbsp; [Guide](docs/guide.md) &nbsp;·&nbsp; [Architecture](docs/architecture.md)
 
 </div>
 
@@ -49,6 +49,72 @@ dhruva apply --app shop --repo https://github.com/you/repo --path deploy \
 `plan` changes nothing. `apply` plans again and refuses unless the result has the
 digest you approved. Options, private repositories and locking:
 [guide](docs/guide.md#plan-and-apply).
+
+## Use cases
+
+| You want to | Run | More |
+|---|---|---|
+| **Deploy** | | |
+| See what a commit would change | `dhruva plan`, or `summarize` for plain words | [First deployment](docs/tutorials/01-first-deployment.md) |
+| Apply exactly what you approved | `dhruva apply --approve <digest>` | [Plan and apply](docs/guide.md#plan-and-apply) |
+| Go back to an earlier commit | `dhruva rollback` | [After an apply](docs/guide.md#after-an-apply) |
+| Delete an application | `dhruva remove` | [After an apply](docs/guide.md#after-an-apply) |
+| Deploy from a private repository | SSH key or HTTPS token variables | [Private repositories](docs/tutorials/06-private-repositories.md) |
+| **Watch** | | |
+| Check what is applied and in sync | `dhruva status`, `history` | [After an apply](docs/guide.md#after-an-apply) |
+| Find who changed something by hand | `dhruva drift` | [Drift](docs/tutorials/02-drift.md) |
+| Stop noisy fields showing on every plan | `dhruva noise`, `noise-check` | [Noise](docs/guide.md#fields-that-differ-on-every-plan) |
+| See it all in a browser | `dhruva console` | [Web console](docs/console.md) |
+| **Fix** | | |
+| Learn why something failed or is stuck | `dhruva explain`, `doctor` | [Troubleshooting](docs/tutorials/05-troubleshooting.md) |
+| Line up deployments with events | `dhruva timeline` | [Troubleshooting](docs/tutorials/05-troubleshooting.md) |
+| Draft an incident report | `dhruva incident` | [Incident report](docs/guide.md#incident-report-draft) |
+| See what depends on what | `dhruva map` | [Guide](docs/guide.md) |
+| **Virtual machines** | | |
+| Put a running VM into Git | `dhruva import-vm` | [Import](docs/guide.md#importing-a-running-vm) |
+| Tell a stopped VM from a broken one | `dhruva vm-health` | [VM health](docs/guide.md#vm-health) |
+| Check a VM can live migrate | `dhruva vm-migratable`, `explain migration` | [Live migration](docs/guide.md#live-migration) |
+| See which disks a change would destroy | `dhruva data-loss` | [Data-loss review](docs/guide.md#data-loss-review) |
+| Find passwords in cloud-init | `dhruva lint` | [Lint](docs/guide.md#lint-virtual-machines) |
+| **Review before merge, no cluster** | | |
+| Audit a repository | `dhruva audit` | [Audit](docs/guide.md#audit-a-repository) |
+| Compare staging with production | `dhruva compare` | [Compare](docs/guide.md#compare-two-environments) |
+| Check before a Kubernetes upgrade | `dhruva upgrade` | [Upgrade](docs/guide.md#before-a-kubernetes-upgrade) |
+| **Agents** | | |
+| Let an assistant read deployments | `dhruva mcp` | [Agents](docs/tutorials/07-agents.md) |
+
+## Web console
+
+A read-only page for applications, plans, drift and explanations, in light and
+dark.
+
+```sh
+dhruva console --config examples/demo/apps.json
+# open http://127.0.0.1:8090/
+```
+
+On `127.0.0.1` there is no sign-in. To let others in, give it a token and TLS.
+
+### How do I get the password?
+
+**There is no user name or password.** You sign in with an **access token**, and
+whoever runs the console creates it. It is the content of the file passed as
+`--token-file`.
+
+```sh
+openssl rand -hex 32 > token && chmod 600 token    # create it
+cat token                                          # read it, to sign in
+```
+
+| You are | To get in |
+|---|---|
+| Running the console | `cat` the file you passed as `--token-file` |
+| Using someone else's console | Ask them for the token |
+| Locked out, or the token leaked | Write a new one to the same file and restart the console |
+
+The browser keeps it for that tab only; **Sign out** forgets it. Everyone with
+the token sees the same things: there are no users or roles. TLS and a
+read-only service account are in the [console guide](docs/console.md).
 
 ## How it works
 
