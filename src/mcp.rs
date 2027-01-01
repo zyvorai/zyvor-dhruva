@@ -130,7 +130,7 @@ const TOOLS: &[Tool] = &[
         name: "plan",
         description: "What applying a commit would change: actions, field paths and risks, \
                       without values. It approves and changes nothing; a person reviews and \
-                      applies with the zyvor-dhruva command.",
+                      applies with the dhruva command.",
         app: true,
         commit: true,
     },
@@ -289,7 +289,7 @@ impl<C: Evidence, S: Source> Server<C, S> {
         if self.messages {
             error.to_string()
         } else {
-            "it could not be read; run the zyvor-dhruva command to see why".into()
+            "it could not be read; run the dhruva command to see why".into()
         }
     }
 
@@ -405,7 +405,7 @@ impl<C: Evidence, S: Source> Server<C, S> {
                     name,
                     &format!(
                         "Nothing is approved. A person can review it with: \
-                         zyvor-dhruva plan --app {name} --commit {revision} and the \
+                         dhruva plan --app {name} --commit {revision} and the \
                          application's other options"
                     ),
                 );

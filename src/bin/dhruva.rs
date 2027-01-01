@@ -55,7 +55,7 @@ fn emit_json(text: &str) {
 type Failure = Box<dyn std::error::Error>;
 
 #[derive(Parser)]
-#[command(version, about = "GitOps: preview one commit, approve it, apply it")]
+#[command(name = "dhruva", version, about = "GitOps: preview one commit, approve it, apply it")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -492,7 +492,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 say!();
                 say!("To apply exactly this:");
                 say!(
-                    "  zyvor-dhruva apply <same options> --commit {} --approve {}{accept}",
+                    "  dhruva apply <same options> --commit {} --approve {}{accept}",
                     plan.revision().as_str(),
                     plan.digest(&key)
                 );
@@ -550,7 +550,7 @@ async fn run(command: Command) -> Result<bool, Failure> {
             say!();
             say!("To roll back exactly this:");
             say!(
-                "  zyvor-dhruva rollback <same options> --commit {} --approve {}{}",
+                "  dhruva rollback <same options> --commit {} --approve {}{}",
                 commit.as_str(),
                 plan.digest(&key),
                 accept_flags(&plan.data_at_risk(true))
@@ -993,7 +993,7 @@ async fn apply(target: Target, approve: &str, run: Run, back: bool) -> Result<bo
             say!("To overwrite what was changed outside Git, add --force-conflicts.");
         }
         say!(
-            "To see why: zyvor-dhruva explain apply --app {} --state-namespace {}",
+            "To see why: dhruva explain apply --app {} --state-namespace {}",
             target.app,
             target.state_namespace
         );
@@ -1045,7 +1045,7 @@ fn show_removal(removal: &Removal, key: &DigestKey) {
     say!();
     say!("To delete exactly what is listed as delete:");
     say!(
-        "  zyvor-dhruva remove <same options> --approve {}{}",
+        "  dhruva remove <same options> --approve {}{}",
         removal.digest(key),
         accept_flags(&removal.plan().data_at_risk(true))
     );

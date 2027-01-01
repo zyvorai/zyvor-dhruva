@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The command is now `dhruva` (was `zyvor-dhruva`). The library, field manager,
+  history and key file keep their names.
 - Fixed: `ssh://` repositories always failed from the command line. Name the key
   and known hosts files in `ZYVOR_DHRUVA_SSH_KEY` and
   `ZYVOR_DHRUVA_SSH_KNOWN_HOSTS`.
@@ -10,7 +12,7 @@
 - Output: control and invisible characters in text from a repository or a
   cluster are shown escaped, and suggested command arguments are quoted.
 - `drift`: who changed what outside Git, and whether to adopt or revert it.
-- `zyvor-dhruva mcp`: a read-only Model Context Protocol server over standard
+- `dhruva mcp`: a read-only Model Context Protocol server over standard
   input and output, with no tool that approves or changes anything.
 - `advice`: context bundles that are labelled untrusted, size limited and
   scrubbed, and a tripwire for instruction-like text.
@@ -25,7 +27,7 @@
   reason.
 - The `timeline` command: deployments beside Kubernetes events, correlated by
   time only. History now keeps when each deployment started and finished.
-- `zyvor-dhruva map`: a dependency and impact map from owner and object
+- `dhruva map`: a dependency and impact map from owner and object
   references in YAML or JSON files.
 - `noise` suggests rules, with test cases, for fields that differ on every plan;
   `noise-check` runs them.
@@ -33,14 +35,14 @@
   restart. Read only.
 - `compare`: differences between two environments' rendered manifests, sorted
   into likely accidental, unclear and likely intended. Reads Git only.
-- `zyvor-dhruva upgrade`: removed and deprecated Kubernetes APIs, and schema
+- `dhruva upgrade`: removed and deprecated Kubernetes APIs, and schema
   changes in `CustomResourceDefinition`s.
-- `zyvor-dhruva audit`: audits the manifests of one commit and drafts
+- `dhruva audit`: audits the manifests of one commit and drafts
   `ValidatingAdmissionPolicy` objects that only audit.
 - `flow`: apply only the plan that was approved; the digest also covers the live
   object's UID and generation. History is kept in a Secret.
-- The `zyvor-dhruva` command: `plan`, `apply` and `history`.
-- `zyvor-dhruva summarize`: the plan in plain words, worked out by fixed rules,
+- The `dhruva` command: `plan`, `apply` and `history`.
+- `dhruva summarize`: the plan in plain words, worked out by fixed rules,
   always followed by the exact changes and every deletion.
 - Application names that could share one history are refused.
 - A Lease locks an application while it is applied, across machines.
@@ -51,4 +53,4 @@
   redacted preview and digest, the apply engine, the `kube` adapter and the
   deploy Job manifest.
 - Health rules for StatefulSets, DaemonSets, Jobs and stopped VMs.
-- Design document and AI roadmap.
+- Design document.

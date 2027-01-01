@@ -1,281 +1,136 @@
-# Dhruva
+<div align="center">
 
-![Dhruva: GitOps that applies only what you approved](docs/social.svg)
+<img src="docs/social.svg" width="100%" alt="Zyvor Dhruva: GitOps that applies only what you approved.">
 
-*Dhruva* (ध्रुव) is the pole star: the sky turns around it and it stays put, as
-a deployment stays on the one commit you approved.
+[![CI](https://github.com/zyvorai/zyvor-dhruva/actions/workflows/ci.yml/badge.svg)](https://github.com/zyvorai/zyvor-dhruva/actions/workflows/ci.yml)
+![Status: early](https://img.shields.io/badge/status-early-f59e0b)
+![Rust](https://img.shields.io/badge/built_with-Rust-b7410e?logo=rust&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-326ce5?logo=kubernetes&logoColor=white)
+![KubeVirt](https://img.shields.io/badge/KubeVirt-VMs-00a4b4)
+[![License: Zyvor Production Licence v2.0](https://img.shields.io/badge/license-Zyvor_Production_Licence_v2.0-0071e3)](LICENSE)
 
-GitOps delivery for any Kubernetes cluster, built to be an alternative to
-Argo CD. [Zorvia](https://github.com/zyvorai/zyvor-zorvia) and Zyrion will be two
-of its users.
+[Quickstart](#quickstart) &nbsp;·&nbsp; [Tutorials](docs/README.md) &nbsp;·&nbsp; [Guide](docs/guide.md) &nbsp;·&nbsp; [Architecture](docs/architecture.md)
+
+</div>
+
+<p align="center"><b>What you previewed is what gets applied. Nothing else.</b></p>
+
+*Dhruva* (ध्रुव) is the pole star: the sky turns around it and it stays put, as a
+deployment stays on the one commit you approved. It is GitOps delivery for any
+Kubernetes cluster, built to be an alternative to Argo CD.
+[Zorvia](https://github.com/zyvorai/zyvor-zorvia) and Zyrion will be two of its
+users.
 
 **Status: early.** There is a library and a command line tool, tried end to end
 on a throwaway k3s cluster. There is no server, controller or UI yet, and it has
 never run a production workload.
 
-## Try it
+## Quickstart
+
+Needs Rust 1.95+, git 2.31+ on macOS or Linux, and a kubeconfig.
 
 ```sh
+git clone https://github.com/zyvorai/zyvor-dhruva.git && cd zyvor-dhruva
 cargo install --path . --features cli
+```
 
-zyvor-dhruva plan  --app shop --repo https://github.com/you/repo --ref main --path deploy
-zyvor-dhruva apply --app shop --repo https://github.com/you/repo --path deploy \
+See what a commit would do, then apply exactly that:
+
+```sh
+dhruva plan  --app shop --repo https://github.com/you/repo --ref main --path deploy
+dhruva apply --app shop --repo https://github.com/you/repo --path deploy \
   --commit <commit from the plan> --approve <digest from the plan>
-zyvor-dhruva history --app shop
-zyvor-dhruva timeline --app shop
-
-zyvor-dhruva vm-health --namespace shop db
 ```
 
 `plan` changes nothing. `apply` plans again and refuses unless the result has the
-digest you approved. It uses your current kubeconfig context, keeps its history
-in a Secret (`--state-namespace`), and keeps the digest key in
-`~/.config/zyvor-dhruva/key` (`--key-file`), so plan and apply need the same key.
+digest you approved. Options, private repositories and locking:
+[guide](docs/guide.md#plan-and-apply).
 
-- By default only common workload kinds in `--namespace` are allowed; add others
-  with `--allow-kind group/Kind` and `--allow-cluster-kind`.
-- A field changed with `kubectl` shows in the plan as drift. Overwriting it needs
-  `--force-conflicts`.
-- `--kustomize /path/to/kustomize` renders with Kustomize.
-- For an `ssh://` repository, set `ZYVOR_DHRUVA_SSH_KEY` and
-  `ZYVOR_DHRUVA_SSH_KNOWN_HOSTS` to the absolute paths of a private key without
-  a passphrase and a known hosts file. No SSH agent or `~/.ssh/config` is used.
-- An application name is up to 63 lowercase letters, digits and hyphens.
-- A commit with no manifests is refused by `apply`. To delete an application,
-  use `remove`.
-- While an apply runs it holds a Lease, so a second apply of the same
-  application is refused. If a run was killed, add `--resume`, only once you
-  know it is dead. The lock covers runs that share a `--state-namespace`.
+## How it works
 
-## Drift triage
-
-```sh
-zyvor-dhruva drift --app shop --repo https://github.com/you/repo --path deploy
+```mermaid
+flowchart LR
+  G[(Git commit)] --> P[plan<br/>preview and digest]
+  C[(Cluster)] --> P
+  P --> H{{You approve<br/>the digest}}
+  H --> A[apply<br/>plans again, must match]
+  A --> W[apply by wave<br/>wait for health]
+  W --> R[prune<br/>only after success]
 ```
 
-For each object deployed before, `drift` lists the fields that differ from Git,
-who `managedFields` says wrote them, whether Git changed them too, and suggests
-`adopt`, `revert` or `review`. It also lists fields others added, which apply
-leaves in place. It changes nothing, ignores no field for you and shows no live
-value. A manager name is chosen by the client and is not an identity; the audit
-log is not read.
+## What you get
 
-`timeline` lists deployments beside the warning events of the application's
-objects (`--all` for every event, `--json` for tools). It changes nothing and
-needs `list` on `events` in those namespaces. An event shown with a deployment
-began during it or within `--window` seconds after: **correlation by time, not
-cause**. Kubernetes keeps events only briefly, one hour by default.
+<table>
+<tr>
+<td width="33%" valign="top">
 
-## Importing a running VM
+**Approve, then apply**
 
-```sh
-zyvor-dhruva import-vm db -n shop > vms/db.yaml
-```
+One exact commit from preview to apply, with risks and data loss listed. [Risks](docs/guide.md#what-the-preview-warns-about)
 
-`import-vm` reads a KubeVirt `VirtualMachine` and prints it without what the
-server and deployment tools wrote on it. It changes nothing in the cluster.
-Read the file before you commit it. It is refused, not written, when:
+</td>
+<td width="33%" valign="top">
 
-- a controller owns the VM;
-- a label, annotation or cloud-init field looks like a credential, or the data
-  is base64 and cannot be checked;
-- cloud-init data is written inline (`--allow-inline-user-data` accepts it);
-- a field holds characters that cannot be seen.
+**Virtual machines**
 
-The check for credentials is by shape, so it cannot be complete.
+KubeVirt health, restart needs, and a running VM written out for Git. [Import](docs/guide.md#importing-a-running-vm) · [Health](docs/guide.md#vm-health)
 
-## After an apply
+</td>
+<td width="33%" valign="top">
 
-```sh
-zyvor-dhruva status  --app shop
-zyvor-dhruva rollback --app shop --repo https://github.com/you/repo --path deploy
-zyvor-dhruva remove  --app shop
-zyvor-dhruva explain apply --app shop
-zyvor-dhruva explain plan --app shop --repo https://github.com/you/repo --path deploy
-```
+**Safe pruning**
 
-`status` and `explain` only read. Give them the same `--state-namespace` as
-`apply`.
+Nothing that holds data is deleted unless it says so and you name it to `apply`.
 
-**`status`** shows the commit last applied, the latest run and its error, who
-holds the lock, and each tracked object: in sync, differs (field names only),
-missing, or no longer marked as this application's. It compares the cluster with
-what was recorded, not with Git; `plan` does that. After a failed apply the
-record includes what that run tried to apply.
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top">
 
-**`rollback`** goes back to a commit that the history shows as successfully
-applied: the previous one, or `--commit`. It is a new plan against the cluster
-as it is now, with the same risks and data-loss flags, and needs `--approve`
-with its digest (and `--commit`). Pass the same `--path`, `--namespace` and
-kustomize binary as before: a commit that renders differently from what was
-applied is refused. The history keeps 20 runs.
+**Drift triage**
 
-It does **not** revert data in volumes, disks and databases, anything outside
-the manifests (made by hand, by controllers or by Jobs), objects kept by their
-prune rule, or fields Git does not set.
+Which fields differ, who wrote them, and whether to adopt or revert. [Drift](docs/guide.md#drift-triage)
 
-**`remove`** previews and, with `--approve`, deletes the objects the history
-tracks for an application. Git is not read.
+</td>
+<td width="33%" valign="top">
 
-- Only objects still marked as this application's are deleted, only those
-  listed, and by UID: one replaced after the preview is left alone.
-- The prune rules apply: disks, volumes, VMs and claims stay unless their
-  `dhruva.zyvor.dev/prune` annotation says `allow`, and then each is named with
-  `--accept-data-loss`.
-- Namespaces and definitions are never deleted, as that would delete objects
-  that are not the application's. Delete them by hand after looking inside.
-- Success means the cluster accepted each deletion. Finalizers may still run.
-- What stays remains tracked, so it can be removed later.
+**After an apply**
 
-**`explain`** quotes evidence, with no AI: what the tool recorded, and the
-cluster's conditions, events, pod states and field managers. For a plan it says
-whether a field changed in Git or outside it, and who else set it. Known Secret
-values are replaced, but messages are written by programs in the cluster and may
-hold other sensitive text. A refusal before anything ran, such as a wrong
-digest, is not recorded.
+`status`, `rollback`, `remove` and `explain`, which quotes evidence with no AI. [Commands](docs/guide.md#after-an-apply)
 
-## For agents: an MCP server
+</td>
+<td width="33%" valign="top">
 
-`zyvor-dhruva mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io)
-so that an assistant can read your deployments. It calls no model.
+**Read-only MCP**
 
-```json
-{"apps": [{"app": "shop", "repo": "https://github.com/you/repo", "path": "deploy"}]}
-```
+Assistants can read deployments; no tool approves or changes anything. [MCP](docs/guide.md#for-agents-an-mcp-server)
 
-```sh
-zyvor-dhruva mcp --config /absolute/path/apps.json
-```
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top">
 
-Each application takes `app`, `repo`, `ref`, `path`, `namespace`,
-`allowNamespace`, `allowKind`, `allowClusterKind`, `stateNamespace` and
-`kustomize`. Tools: `list_apps`, `app_status`, `app_history`, `plan`,
-`explain_plan` and `explain_apply`.
+**Review before merge**
 
-**Who the caller is.** The protocol runs over standard input and output; there
-is no network listener. Whoever starts the process is the caller, and it reads
-the cluster with that person's kubeconfig. Give it one that can only read what
-these applications need; reading history means reading its Secret. Like the
-other commands it passes Git no credentials, so the repository must be readable
-without them.
+`audit` a repository and `compare` two environments, with no cluster. [Audit](docs/guide.md#audit-a-repository) · [Compare](docs/guide.md#compare-two-environments)
 
-**What it cannot do.** There is no tool to approve, apply, roll back or remove,
-the code holds the cluster read-only, it never reads the digest key and it shows
-no digest. A person runs `plan` to get one. An agent that can also run shell
-commands as you is not limited by any of this.
+</td>
+<td width="33%" valign="top">
 
-**What leaves.** Each answer is labelled untrusted, limited in size and says if
-something was left out. It has names, field paths, actions, risks and the
-cluster's reason codes, never values of manifests or live objects. Each call is
-logged to standard error. Whatever the assistant's model receives goes wherever
-that model runs.
+**Upgrade check**
 
-`--cluster-messages` adds the free text of errors, conditions and events. It is
-off by default because such text can hold secrets the tool does not know. With
-it, known Secret values are replaced and text that looks like a credential is
-withheld, which cannot catch every secret.
+Removed APIs and CRD changes before a Kubernetes upgrade. [Upgrade](docs/guide.md#before-a-kubernetes-upgrade)
 
-Text that reads like an instruction to a model, or holds invisible characters,
-is flagged. The flag is advice; it is not what keeps a model harmless.
+</td>
+<td width="33%" valign="top">
 
-## Compare two environments
+**Any cluster**
 
-```sh
-zyvor-dhruva compare --repo https://github.com/you/repo --path overlays/staging \
-  --to-path overlays/prod --kustomize /path/to/kustomize
-```
+Your current kubeconfig context; history is kept in a Secret. No controller to install.
 
-Lists the differences between two rendered environments as likely accidental,
-unclear or likely intended, each with its reason. Use `--to-ref` for a branch per
-environment, `--env` and `--to-env` if an environment calls itself something
-other than its directory or branch, and `--json` for a program.
-
-It reads Git only, never a cluster. The verdicts come from fixed rules and can be
-wrong. Secret values are never shown, and other values only for a few fields such
-as replicas, sizes, ports and images.
-
-## Audit a repository
-
-```sh
-zyvor-dhruva audit --repo https://github.com/you/repo --ref main --path deploy
-zyvor-dhruva audit --repo https://github.com/you/repo --path deploy --policies > audit.yaml
-```
-
-`audit` reads one commit and needs no cluster. It reports risky pod settings,
-credentials written in Git, wide RBAC and data that may be pruned, by name and
-never by value. A report with no findings is not proof that a repository is safe,
-and credentials are recognised only by the name of their key.
-
-`--policies` drafts `ValidatingAdmissionPolicy` objects (Kubernetes 1.30 or
-later) for the namespaces where the repository runs workloads. They only audit
-and cannot refuse a request. Results are in the API server's audit log, if one is
-configured, and in its admission metrics. Review a draft and commit it yourself;
-`apply` accepts it only with `--allow-cluster-kind` for both kinds. Give each
-repository its own `--policy-prefix`. The drafts have not yet been tried on a
-real cluster.
-
-## What the preview warns about
-
-`plan` lists risks: data loss, downtime, added privileges and deletions. They are
-worked out from the objects alone, so a plan with none is not proof that a change
-is safe.
-
-- **Data at risk** must be named to `apply` with `--accept-data-loss`, once for
-  each object; `plan` prints the flags. This covers deleting disks, volumes,
-  VMs, namespaces and definitions, and changes that make Kubernetes delete
-  volumes later.
-- **Virtual machines:** the plan says whether a change needs a restart, or can be
-  applied by live migration or disk hotplug on a cluster set to `LiveUpdate`.
-  These rules are tested against the KubeVirt documentation, not yet on a real
-  KubeVirt cluster.
-- **Ownership:** an object held by another application is marked in the plan.
-- **Deletions** are limited to what the plan showed, and to the same object: one
-  created again under the same name is left alone.
-
-## Fields that differ on every plan
-
-```sh
-zyvor-dhruva noise --app shop --repo https://github.com/you/repo --path deploy --out noise-rules
-zyvor-dhruva noise-check noise-rules/*.json
-```
-
-`noise` looks for fields that the last successful deployment set, that Git has
-not changed since, and that still differ: `1000m` stored as `1`, or an empty
-`env` or a `false` that the server drops. For each it says what to write in Git,
-and `--out` writes a rule with test cases to review in a pull request. Other
-differences are listed by path, since they may be edits by hand. It reads no
-Secrets and changes nothing in the cluster. `plan` does not read rule files, so
-only the change in Git removes the difference today.
-
-## VM health
-
-`vm-health` reads a VM, its instance and, for `RestartRequired`, the revision it
-was started from. It says whether the VM is healthy, stopped or paused on
-purpose, in transition, not ready or broken, and quotes the conditions behind
-that. For a restart it names the changed fields, not their values. It uses fixed
-rules, changes nothing, and exits with failure if a VM needs attention. It needs
-`get` on `virtualmachines`, `virtualmachineinstances` and, for the changed
-fields, `controllerrevisions` (group `apps`). The rules follow the KubeVirt 1.10
-source and have not been tried on a real KubeVirt cluster.
-
-## Before a Kubernetes upgrade
-
-```sh
-zyvor-dhruva upgrade --app shop --repo https://github.com/you/repo --kube-version 1.34 \
-  --against <earlier commit>   # or --live
-```
-
-It lists APIs in the manifests that are removed or deprecated in that release
-(from the [official guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/)),
-and custom resource versions their definition does not serve. With `--against`
-or `--live` it also lists what a newer `CustomResourceDefinition` takes away:
-versions, fields, or values it no longer accepts. It changes nothing, and exits
-with a failure on a breaking finding. `--live` needs `get` on
-`customresourcedefinitions`.
-
-It reads only the manifests: objects already in the cluster, API calls made by
-programs, Helm charts and CEL rules are not checked, so no findings is not proof
-that an upgrade is safe.
+</td>
+</tr>
+</table>
 
 ## Where it differs from a controller-based tool
 
@@ -285,33 +140,9 @@ that an upgrade is safe.
 - Virtual machines and their disks are first-class: nothing that holds data is
   pruned unless it says so.
 
-These are the design goals. See [DESIGN.md](DESIGN.md) for what exists today.
+These are the design goals. See [Architecture](docs/architecture.md) for what exists today.
 
-## What works
-
-| Module | Does |
-|---|---|
-| `audit` | Audits one commit and drafts audit-only policies |
-| `source` | Resolves a branch or tag to a commit and fetches exactly that, treating the repository as hostile |
-| `render` | Plain YAML or Kustomize, with remote bases, Helm and plugins refused; a policy for allowed kinds and namespaces |
-| `plan` | Plans a whole set in waves, with a preview that leaves out Secret values and cloud-init data, and a digest |
-| `diff`, `prune` | Three-way diff with drift; keeps anything that holds data unless it says otherwise |
-| `flow` | Joins the parts and applies only the approved plan; status, rollback, removal and explanations |
-| `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
-| `advice`, `mcp` | Redacted, limited, untrusted context for agents, and a read-only MCP server |
-
-| `noise` | Suggests reviewable rules for fields that differ on every plan |
-
-| `compare` | Differences between two environments, sorted into likely mistakes and likely intended |
-
-| `upgrade` | Removed and deprecated APIs and `CustomResourceDefinition` changes |
-| `health` | Success only once the cluster has processed the change |
-| `vm_health` | Whether a KubeVirt VM is stopped on purpose or broken, and why it needs a restart |
-| `kube` | A real cluster through the `kube` feature, with server-side apply |
-| `job` | The manifest of the Job a deployment runs in |
-| `timeline` | Deployments and Kubernetes events in order of time |
-
-| `depmap` | What depends on what, from owner and object references (`zyvor-dhruva map`) |
+## Use it as a library
 
 ```rust
 use serde_json::json;
@@ -329,7 +160,8 @@ if let Change::Update(fields) = diff(Some(&last), &new, Some(&live)) {
 `diff` returns raw values. Show users the preview from `plan`, which removes
 Secret values.
 
-## Build
+`diff` returns raw values. Show users the preview from `plan`, which removes
+Secret values. The modules are listed in the [guide](docs/guide.md#modules).
 
 ```sh
 cargo test
@@ -339,17 +171,27 @@ cargo test --features kube
 The `kube` feature needs Rust 1.95 or later, and the final program chooses the
 `k8s-openapi` version. `source` needs Unix and git 2.31 or later.
 
-## Design
+## Maturity
 
-[DESIGN.md](DESIGN.md) describes the whole engine and what is left to build.
-[docs/ai-roadmap.md](docs/ai-roadmap.md) lists planned AI and agent features.
-[docs/rbac.yaml](docs/rbac.yaml) is an example of the permissions a Job needs,
-and of what `explain` reads besides.
+Not built: a server, controller or UI. Never run in production. The restart and
+live-update rules are tested against the KubeVirt documentation, not a real
+cluster, and neither are the `vm-health` rules, the drafted audit policies or
+[docs/rbac.yaml](docs/rbac.yaml). Private HTTPS repositories cannot be read
+from the command line yet.
 
-## Security, contributing, licence
+## Documentation
 
-See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+| Topic | Pages |
+|---|---|
+| Learn | [Install](docs/install.md) · [Tutorials](docs/README.md) |
+| Use | [Guide](docs/guide.md) · [Permissions](docs/rbac.yaml) |
+| Understand | [Architecture](docs/architecture.md) |
+| Project | [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) |
+
+## Licence
 
 The source is visible but **not open source**. It is under the
 [Zyvor Production Licence v2.0](LICENSE): a paid Order is required before the
-first copy, build or use.
+first copy, build or use. [Pricing](https://zyvor.dev/pricing) · sales@zyvor.dev
+
+Copyright © 2026 Zyvor AI Labs Private Limited · [zyvor.dev](https://zyvor.dev)

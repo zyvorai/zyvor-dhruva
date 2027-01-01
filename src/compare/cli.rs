@@ -1,7 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! `zyvor-dhruva compare`. Fetches and renders; never talks to a cluster.
+//! `dhruva compare`. Fetches and renders; never talks to a cluster.
 
 use crate::term;
 use std::path::PathBuf;
