@@ -1,0 +1,6 @@
+{"apps": [
+  {"app": "shop", "repo": "https://github.com/zyvorai/zyvor-dhruva", "ref": "main",
+   "path": "examples/demo/shop", "namespace": "demo-shop", "stateNamespace": "demo-shop"},
+  {"app": "blog", "repo": "https://github.com/zyvorai/zyvor-dhruva", "ref": "main",
+   "path": "examples/demo/blog", "namespace": "demo-blog", "stateNamespace": "demo-blog"}
+]}

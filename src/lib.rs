@@ -13,6 +13,7 @@ pub mod advice;
 pub mod audit;
 pub mod cluster;
 pub mod compare;
+pub mod console;
 pub mod depmap;
 pub mod diff;
 pub mod doctor;

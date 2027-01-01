@@ -25,8 +25,9 @@ Kubernetes cluster, built to be an alternative to Argo CD.
 users.
 
 **Status: early.** There is a library and a command line tool, tried end to end
-on a throwaway k3s cluster. There is no server, controller or UI yet, and it has
-never run a production workload.
+on a throwaway k3s cluster. There is a [read-only web console](docs/console.md),
+but no controller or UI that deploys, and it has never run a production
+workload.
 
 ## Quickstart
 
@@ -173,7 +174,7 @@ The `kube` feature needs Rust 1.95 or later, and the final program chooses the
 
 ## Maturity
 
-Not built: a server, controller or UI. Never run in production. The restart and
+Not built: a controller, or a UI that approves or applies. Never run in production. The restart and
 live-update rules are tested against the KubeVirt documentation, not a real
 cluster, and neither are the `vm-health` rules, the drafted audit policies or
 [docs/rbac.yaml](docs/rbac.yaml). Private HTTPS repositories cannot be read

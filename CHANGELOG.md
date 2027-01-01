@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `dhruva console`: a read-only web console with applications, objects,
+  history, plan, drift and explanations, in light and dark.
 - The command is now `dhruva` (was `zyvor-dhruva`). The library, field manager,
   history and key file keep their names.
 - Fixed: `ssh://` repositories always failed from the command line. Name the key
