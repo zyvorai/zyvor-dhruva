@@ -29,6 +29,7 @@ use zyvor_dhruva::model::{self, Model};
 use zyvor_dhruva::noise;
 use zyvor_dhruva::plan::{DigestKey, Manifests, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
+use zyvor_dhruva::rollback_advice;
 use zyvor_dhruva::source;
 use zyvor_dhruva::term;
 use zyvor_dhruva::timeline::{self, KubeEvents};
@@ -112,6 +113,18 @@ enum Command {
         approve: Option<String>,
         #[command(flatten)]
         run: Run,
+    },
+    /// Say which commit to roll back to and what a rollback will not revert.
+    /// Changes nothing.
+    RollbackAdvice {
+        #[command(flatten)]
+        target: Target,
+        /// Also send the findings to a model for a plain-language note.
+        #[arg(long)]
+        ai: bool,
+        /// Absolute path of the program that asks the model.
+        #[arg(long, env = zyvor_dhruva::model::COMMAND_VAR)]
+        model_command: Option<PathBuf>,
     },
     /// Delete an application's objects. Without `--approve` it only shows what
     /// would be deleted. Git is not read.
@@ -668,6 +681,11 @@ async fn run(command: Command) -> Result<bool, Failure> {
             );
             Ok(true)
         }
+        Command::RollbackAdvice {
+            target,
+            ai,
+            model_command,
+        } => advise_rollback(target, ai, model_command).await,
         Command::Remove {
             state,
             approve,
@@ -984,6 +1002,38 @@ async fn ask_model(
     let report = ask::run(cluster().await?, &source, &query).await?;
     emit_block(&report.text);
     Ok(report.complete)
+}
+
+/// Reads the history and the cluster. Data leaves only with `--ai`.
+async fn advise_rollback(
+    mut target: Target,
+    ai: bool,
+    model_command: Option<PathBuf>,
+) -> Result<bool, Failure> {
+    let model = rollback_advice::model(ai, model_command)?;
+    let cluster = cluster().await?;
+    let state = History::new(&cluster, &target.state_namespace)
+        .load(&target.app)
+        .await?;
+    let commit = flow::rollback_target(&state, target.commit.as_deref())?;
+    target.commit = Some(commit.as_str().to_string());
+    let (revision, yaml) = rendered(&target)?;
+    let deployment = deployment(&target, revision, &yaml)?;
+    let advice = rollback_advice::advise(&cluster, &deployment, &state).await?;
+    emit_block(&advice.text());
+    if let Some(model) = model {
+        let context = advice.bundle();
+        warn_line!(
+            "sending the findings (object names, field paths, commit IDs) to {}",
+            model.program().display()
+        );
+        if context["complete"] != true {
+            warn_line!("not every finding fits or may be sent; the note covers only a part");
+        }
+        let note = tokio::task::block_in_place(|| rollback_advice::note(&model, &context))?;
+        emit_block(&note);
+    }
+    Ok(true)
 }
 
 /// Reads the history, events, status and evidence, and drafts a report.

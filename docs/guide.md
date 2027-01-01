@@ -201,6 +201,36 @@ It does **not** revert data in volumes, disks and databases, anything outside
 the manifests (made by hand, by controllers or by Jobs), objects kept by their
 prune rule, or fields Git does not set.
 
+### Rollback advice
+
+```sh
+dhruva rollback-advice --app shop --repo https://github.com/you/repo --path deploy
+```
+
+Takes the options of `rollback` (without `--approve`) and changes nothing. It
+advises the last successful run of another commit before the current one, or
+looks at `--commit`, and lists what that rollback:
+
+- would put data at risk;
+- is expected to have refused, such as a change to a well-known immutable field;
+- will **not** revert: data in volumes and disks, claims that were deleted and
+  would be made anew, what Jobs did, objects that are kept rather than pruned;
+- cannot be told about: **uncertain**, such as `CustomResourceDefinition` schema
+  changes, drift, and whether a database was migrated.
+
+It uses the history, the rollback plan and the objects in the cluster, with
+fixed rules and no model. It needs no key file, and gives no digest: run the
+`rollback` command it names to see the plan. A short list is not proof that a
+rollback is safe.
+
+With `--ai`, the findings are then sent to a program you choose with
+`--model-command /absolute/path` or `ZYVOR_DHRUVA_MODEL_COMMAND`, and its
+plain-language note is printed after them, marked as from a model and possibly
+wrong. The program is sent object names, field paths and commit IDs, no values
+or digests, as one JSON request on standard input; it writes its answer on
+standard output. It gets only `PATH`, `HOME` and variables starting
+`ZYVOR_DHRUVA_MODEL_`, but it runs as you. Without `--ai` nothing is sent.
+
 **`remove`** previews and, with `--approve`, deletes the objects the history
 tracks for an application. Git is not read.
 
@@ -496,6 +526,7 @@ that an upgrade is safe.
 |---|---|
 | `vm_migration` | Whether a KubeVirt VM can live migrate, and why a migration failed |
 | `data_loss` | Disks, claims and snapshots a plan would destroy or orphan |
+| `rollback_advice` | Which commit to roll back to, and what a rollback will not revert |
 | `audit` | Audits one commit and drafts audit-only policies |
 | `lint` | Checks KubeVirt machines and cloud-init data in one commit |
 | `source` | Resolves a branch or tag to a commit and fetches exactly that, treating the repository as hostile |

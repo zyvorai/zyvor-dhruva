@@ -80,6 +80,11 @@ digest you approved. Options, private repositories and locking:
 | Audit a repository | `dhruva audit` | [Audit](docs/guide.md#audit-a-repository) |
 | Compare staging with production | `dhruva compare` | [Compare](docs/guide.md#compare-two-environments) |
 | Check before a Kubernetes upgrade | `dhruva upgrade` | [Upgrade](docs/guide.md#before-a-kubernetes-upgrade) |
+| **With a model, optional** | | |
+| Get a second look at a plan | `dhruva summarize --ai` | [Guide](docs/guide.md#a-models-second-look) |
+| Have a failure explained | `dhruva explain apply --ai` | [Guide](docs/guide.md#a-models-explanation) |
+| Ask in plain words | `dhruva ask "which apps have drifted?"` | [Guide](docs/guide.md) |
+| Know what a rollback will not undo | `dhruva rollback-advice` (a model is optional) | [Guide](docs/guide.md) |
 | **Agents** | | |
 | Let an assistant read deployments | `dhruva mcp` | [Agents](docs/tutorials/07-agents.md) |
 
