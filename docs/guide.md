@@ -196,6 +196,45 @@ withheld, which cannot catch every secret.
 Text that reads like an instruction to a model, or holds invisible characters,
 is flagged. The flag is advice; it is not what keeps a model harmless.
 
+## Ask in words
+
+```sh
+dhruva ask "which apps have drifted?" --config apps.json \
+  --model-command /absolute/path/ask-model
+```
+
+`--config` is the file `mcp` and `console` take. The model program can also be
+named in `ZYVOR_DHRUVA_MODEL_COMMAND`. It reads one JSON object,
+`{"instructions": ..., "context": ...}`, on standard input and writes its reply
+on standard output; any model will do, a local one included.
+
+The model only chooses one of these queries:
+
+| Query | Prints |
+|---|---|
+| `list_apps` with `all`, `drifted`, `unwell` or `failed` | Applications in that state |
+| `app_status` | What is applied and which objects differ |
+| `app_history` | Deployments, the latest first |
+| `app_drift` | As `dhruva drift` on the configured branch |
+| `explain_app` | As `dhruva explain apply` |
+
+The chosen query is printed first, so check that it is what you meant, then
+what was read from the cluster and Git. Nothing the model wrote is shown other
+than that query. `--show-query` stops after it and reads no cluster. In
+`list_apps`, drifted means the cluster no longer matches what was last applied;
+Git is not read for it, so a newer commit does not count.
+
+**What leaves.** The question, the application names and the list of queries,
+never anything from the cluster or Git. A line on standard error says so each
+time. A question over 400 characters, or one that looks as if it holds a
+credential, is not sent, which cannot catch every secret.
+
+**What it cannot do.** The reply must be exactly one of the queries above, about
+a configured application, or it is refused and nothing is run. None of them
+approves, applies or changes anything, and the cluster is held read-only. The
+model program itself gets no credential variables, but it runs as you and can
+read your files, so choose it as you would any program.
+
 ## Compare two environments
 
 ```sh
@@ -397,6 +436,7 @@ that an upgrade is safe.
 | `flow` | Joins the parts and applies only the approved plan; status, rollback, removal and explanations |
 | `engine` | Dry run, apply by wave, wait for health, prune only after success, history and rollback |
 | `advice`, `mcp` | Redacted, limited, untrusted context for agents, and a read-only MCP server |
+| `ask` | A question turned by a model into one of a few read-only queries |
 | `noise` | Suggests reviewable rules for fields that differ on every plan |
 | `compare` | Differences between two environments, sorted into likely mistakes and likely intended |
 | `upgrade` | Removed and deprecated APIs and `CustomResourceDefinition` changes |

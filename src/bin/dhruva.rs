@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
+use zyvor_dhruva::ask;
 use zyvor_dhruva::console::{serve as http, Console};
 use zyvor_dhruva::data_loss;
 use zyvor_dhruva::depmap;
@@ -22,6 +23,7 @@ use zyvor_dhruva::health::Health;
 use zyvor_dhruva::incident;
 use zyvor_dhruva::kube::KubeCluster;
 use zyvor_dhruva::mcp;
+use zyvor_dhruva::model::{self, Model};
 use zyvor_dhruva::noise;
 use zyvor_dhruva::plan::{DigestKey, Manifests, PlanOptions};
 use zyvor_dhruva::render::{self, Limits, Mode, Policy};
@@ -179,6 +181,20 @@ enum Command {
         /// this tool does not know.
         #[arg(long)]
         cluster_messages: bool,
+    },
+    /// Have a model turn a question into a read-only query, then run it. The
+    /// model is sent the question and the application names only.
+    Ask {
+        question: String,
+        /// The applications, as for `mcp`.
+        #[arg(long)]
+        config: PathBuf,
+        /// Absolute path of the program that asks the model.
+        #[arg(long, env = model::COMMAND_VAR)]
+        model_command: PathBuf,
+        /// Print the chosen query and do not run it.
+        #[arg(long)]
+        show_query: bool,
     },
     /// Say in plain words what applying a commit would do, then show the
     /// exact changes. Changes nothing.
@@ -751,6 +767,12 @@ async fn run(command: Command) -> Result<bool, Failure> {
             config,
             cluster_messages,
         } => serve(config, cluster_messages).await,
+        Command::Ask {
+            question,
+            config,
+            model_command,
+            show_query,
+        } => ask_model(&question, config, model_command, show_query).await,
         Command::Summarize { target } => {
             let key = key(target.key_file.clone())?;
             let (revision, yaml) = rendered(&target)?;
@@ -917,6 +939,31 @@ async fn run(command: Command) -> Result<bool, Failure> {
             Ok(report.clear() && (report.known || !extra.is_empty()))
         }
     }
+}
+
+/// `false` when something asked about could not be read.
+async fn ask_model(
+    question: &str,
+    config: PathBuf,
+    command: PathBuf,
+    show_query: bool,
+) -> Result<bool, Failure> {
+    let source = Configured::read(&config)?;
+    let model = Model::new(command)?;
+    let request = ask::Request::new(question, mcp::Source::apps(&source))?;
+    warn_line!(
+        "ask: sending the question and {} application names to {}",
+        request.apps(),
+        model.program().display()
+    );
+    let query = request.choose(&model)?;
+    say!("query: {}", query.to_json());
+    if show_query {
+        return Ok(true);
+    }
+    let report = ask::run(cluster().await?, &source, &query).await?;
+    emit_block(&report.text);
+    Ok(report.complete)
 }
 
 /// Reads the history, events, status and evidence, and drafts a report.

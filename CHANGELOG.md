@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `dhruva ask`: a model turns a question into one of a few read-only queries,
+  which runs with your credentials and prints what was read. The model is sent
+  the question and application names only, and cannot change anything.
 - `dhruva lint`: checks the KubeVirt machines and cloud-init data of one
   commit for passwords and keys, SSH password login, containerDisks, missing
   sizes and contradicting run settings, without showing what it found.

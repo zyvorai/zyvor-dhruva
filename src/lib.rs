@@ -10,6 +10,7 @@
 //! for a real API server, and `job` builds the Job a deployment runs in.
 
 pub mod advice;
+pub mod ask;
 pub mod audit;
 pub mod cluster;
 pub mod compare;
