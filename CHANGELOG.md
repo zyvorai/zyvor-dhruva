@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `summarize --ai`: optionally, a model's summary and further warnings about
+  downtime, data loss or privilege, through a program you choose. It is sent no
+  values, and it changes nothing the rules say. Example programs for Ollama and
+  the Anthropic API are in `examples/model/`.
 - `dhruva lint`: checks the KubeVirt machines and cloud-init data of one
   commit for passwords and keys, SSH password login, containerDisks, missing
   sizes and contradicting run settings, without showing what it found.

@@ -45,6 +45,36 @@ in a Secret (`--state-namespace`), and keeps the digest key in
   application is refused. If a run was killed, add `--resume`, only once you
   know it is dead. The lock covers runs that share a `--state-namespace`.
 
+## A model's second look
+
+```sh
+export ZYVOR_DHRUVA_MODEL_COMMAND=/absolute/path/to/your/program
+dhruva summarize --ai --app shop --repo https://github.com/you/repo --path deploy
+```
+
+`summarize` first prints what it always does. With `--ai` it then asks a model,
+through the program given by `--model-command` or
+`ZYVOR_DHRUVA_MODEL_COMMAND`, for a plain summary and further warnings about
+downtime, data loss or privilege. Without `--ai`, nothing is sent. Example
+programs for Ollama and the Anthropic API are in
+[`examples/model/`](../examples/model/README.md).
+
+- **Sent:** object names, field paths, actions, and the risks the rules found,
+  with their reasons (which name containers, disks and capabilities). Redacted
+  and limited to 24 KiB. No values, no manifests, nothing inside a Secret, no
+  cloud-init data and not the plan digest. Names can still say something about
+  your systems. A new object is sent by name only.
+- **The rules are the floor.** The tool's own changes and risks are shown in
+  full. The model's text is shown below them, marked as from a model and
+  possibly wrong, and can remove or lower none of them. Sentences that call
+  something safe are left out; that filter knows only common wording.
+- **Nothing depends on the answer:** not the digest, the exit code or `apply`.
+  If the program fails, the plan is still shown and the command still succeeds.
+  A missing or relative `--model-command` with `--ai` is an error.
+
+The program runs as you and can read your files, so choose it as you would any
+program. It gets `PATH`, `HOME` and variables starting `ZYVOR_DHRUVA_MODEL_`.
+
 ## Drift triage
 
 ```sh
