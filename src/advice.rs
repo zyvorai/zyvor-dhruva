@@ -133,7 +133,7 @@ pub fn tripwire_value(value: &Value) -> BTreeSet<&'static str> {
 
 /// Whether a long run of letters and digits could be a key. Image digests,
 /// which follow `sha256:`, are not.
-fn opaque(token: &str) -> bool {
+fn opaque_token(token: &str) -> bool {
     token.len() >= 32
         && token.chars().any(|c| c.is_ascii_digit())
         && token.chars().any(|c| c.is_ascii_alphabetic())
@@ -168,26 +168,31 @@ pub fn looks_secret(text: &str) -> bool {
     if holds_credential_format(&text) || lower.contains("bearer ") || lower.contains("basic ") {
         return true;
     }
-    let assigned = NAMES.iter().any(|name| {
-        lower.match_indices(name).any(|(at, _)| {
+    assignments(&lower).next().is_some() || holds_opaque_run(&text)
+}
+
+/// What follows each `password=`, `token:` and the like. `lower` is in lower
+/// case.
+pub(crate) fn assignments(lower: &str) -> impl Iterator<Item = &str> {
+    NAMES.iter().flat_map(move |name| {
+        lower.match_indices(name).filter_map(move |(at, _)| {
             let rest = lower[at + name.len()..].trim_start_matches(['"', '\'', ' ']);
-            rest.strip_prefix([':', '=']).is_some_and(|after| {
-                !after
-                    .trim_start_matches([':', '=', '"', '\'', ' '])
-                    .is_empty()
-            })
+            let after = rest.strip_prefix([':', '='])?;
+            let value = after.trim_start_matches([':', '=', '"', '\'', ' ']);
+            (!value.is_empty()).then_some(value)
         })
-    });
-    if assigned {
-        return true;
-    }
-    let digests = lower.replace("sha256:", " sha256:");
+    })
+}
+
+/// A run that could be a key, image digests aside.
+pub(crate) fn holds_opaque_run(text: &str) -> bool {
+    let digests = text.to_ascii_lowercase().replace("sha256:", " sha256:");
     let mut after_digest = false;
     digests
         .split(|c: char| !(c.is_ascii_alphanumeric() || "+=_-".contains(c)))
         .any(|token| {
             let skip = std::mem::replace(&mut after_digest, token == "sha256");
-            !skip && token.split('-').any(opaque)
+            !skip && token.split('-').any(opaque_token)
         })
 }
 

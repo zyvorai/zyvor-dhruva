@@ -86,7 +86,7 @@ pub struct Report {
 
 /// Names from a repository go to terminals and into YAML comments, so anything
 /// but printable ASCII is replaced.
-fn printable(text: &str) -> String {
+pub(crate) fn printable(text: &str) -> String {
     text.chars()
         .take(200)
         .map(|c| if matches!(c, ' '..='~') { c } else { '?' })
@@ -224,7 +224,7 @@ fn workload(pod: &Value, long_running: bool, add: &mut impl FnMut(Rule, String))
 }
 
 /// A name that suggests its value is a credential.
-fn credential_name(name: &str) -> bool {
+pub(crate) fn credential_name(name: &str) -> bool {
     let plain: String = name
         .chars()
         .filter(char::is_ascii_alphanumeric)

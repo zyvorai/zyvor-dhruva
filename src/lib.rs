@@ -27,6 +27,7 @@ pub mod incident;
 pub mod job;
 #[cfg(feature = "kube")]
 pub mod kube;
+pub mod lint;
 pub mod mcp;
 pub mod noise;
 pub mod object;

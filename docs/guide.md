@@ -232,6 +232,35 @@ configured, and in its admission metrics. Review a draft and commit it yourself;
 repository its own `--policy-prefix`. The drafts have not yet been tried on a
 real cluster.
 
+## Lint virtual machines
+
+```sh
+dhruva lint --repo https://github.com/you/repo --ref main --path deploy
+```
+
+`lint` reads one commit the way `audit` does, with no cluster and no model, and
+checks KubeVirt machines and their cloud-init data. It changes nothing, and
+exits with failure if it finds anything. `--json` is for a program.
+
+| Rule | Finds |
+|---|---|
+| `cloud-init-password` | A password or password hash |
+| `cloud-init-credential` | A token or other credential |
+| `private-key` | A private key |
+| `ssh-password-auth` | SSH login with a password turned on |
+| `cloud-init-ignored` | User data with no header that cloud-init reads |
+| `cloud-init-unreadable` | Data that cannot be checked: compressed, bad base64 or bad YAML |
+| `run-conflict` | Both `running` and `runStrategy` |
+| `run-strategy` | A `runStrategy` that does not exist |
+| `no-memory`, `no-cpu` | No size and no instance type |
+| `ephemeral-disk` | A VM disk that is a `containerDisk`, so its writes are lost |
+
+Cloud-init data is read where it is written inline and from Secrets in the same
+commit, not from Secrets made elsewhere. Findings name objects, volumes and
+fields, never what was found. Credentials are recognised by key names and
+shapes, so some are missed and some findings are false. `audit` separately
+reports inline cloud-init data and Secrets in Git.
+
 ## What the preview warns about
 
 `plan` lists risks: data loss, downtime, added privileges and deletions. They are
@@ -360,6 +389,7 @@ that an upgrade is safe.
 | `vm_migration` | Whether a KubeVirt VM can live migrate, and why a migration failed |
 | `data_loss` | Disks, claims and snapshots a plan would destroy or orphan |
 | `audit` | Audits one commit and drafts audit-only policies |
+| `lint` | Checks KubeVirt machines and cloud-init data in one commit |
 | `source` | Resolves a branch or tag to a commit and fetches exactly that, treating the repository as hostile |
 | `render` | Plain YAML or Kustomize, with remote bases, Helm and plugins refused; a policy for allowed kinds and namespaces |
 | `plan` | Plans a whole set in waves, with a preview that leaves out Secret values and cloud-init data, and a digest |

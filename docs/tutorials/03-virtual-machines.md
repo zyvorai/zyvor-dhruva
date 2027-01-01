@@ -52,6 +52,14 @@ dhruva data-loss --app db --repo https://github.com/you/repo --path vms \
   --namespace shop --allow-kind kubevirt.io/VirtualMachine
 ```
 
+`lint` reads a commit without a cluster and reports passwords and keys in
+cloud-init data, missing sizes and contradicting run settings, without showing
+what it found:
+
+```sh
+dhruva lint --repo https://github.com/you/repo --path vms
+```
+
 Before draining a node, `vm-migratable` says whether each VM can live migrate
 and why not, or that it is uncertain:
 
