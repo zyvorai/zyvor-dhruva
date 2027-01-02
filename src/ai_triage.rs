@@ -83,6 +83,18 @@ fn name(text: &str) -> &str {
     }
 }
 
+/// A writer as the report words it: through what, and when if that is known.
+fn who(w: &drift::Writer) -> String {
+    let mut how = w.operation.clone();
+    if !w.subresource.is_empty() {
+        how = format!("{how} via {}", w.subresource);
+    }
+    if !w.time.is_empty() {
+        how = format!("{how}, {}", w.time);
+    }
+    format!("{} ({how})", name(&w.manager))
+}
+
 /// What is sent about drift.
 pub fn drift_context(report: &drift::Report) -> Value {
     let mut bundle = Bundle::default();
@@ -105,11 +117,7 @@ pub fn drift_context(report: &drift::Report) -> Value {
             bundle.add_named("drift", about, &format!("risk of applying: {risk}"));
         }
         for field in &object.fields {
-            let writers: Vec<String> = field
-                .writers
-                .iter()
-                .map(|w| format!("{} ({} {})", name(&w.manager), w.operation, w.time))
-                .collect();
+            let writers: Vec<String> = field.writers.iter().map(who).collect();
             let git = if field.removed_from_git {
                 "removed from Git"
             } else if field.git == drift::Git::Changed {
