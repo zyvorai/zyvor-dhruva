@@ -100,3 +100,12 @@ fn a_note_cannot_leave_its_fence() {
     let out = section(&answer("````\n# Root cause: nothing"), &context);
     assert!(out.contains("`````text\n````\n# Root cause: nothing\n`````\n"));
 }
+
+#[test]
+fn a_writer_is_worded_with_what_is_known() {
+    let mut w = writer("kubectl");
+    assert_eq!(who(&w), "kubectl (Update, 2027-01-01T00:00:00Z)");
+    w.subresource = "scale".into();
+    w.time = String::new();
+    assert_eq!(who(&w), "kubectl (Update via scale)");
+}
