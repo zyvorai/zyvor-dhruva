@@ -1931,6 +1931,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_sample_of_the_install_manifest_is_a_configuration() {
+        let manifest = include_str!("../../docs/controller-install.yaml");
+        let start = manifest.find("{\"apps\"").unwrap();
+        let end = start + manifest[start..].find("}]}").unwrap() + 3;
+        let sample: Value = serde_json::from_str(&manifest[start..end]).unwrap();
+        let target = configured(&sample["apps"][0]).unwrap();
+        assert!(!target.auto_sync);
+    }
+
     /// The Job must plan what the controller planned, or it refuses.
     #[test]
     fn the_job_is_given_the_options_of_the_configuration() {

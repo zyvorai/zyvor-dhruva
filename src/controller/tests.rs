@@ -651,3 +651,61 @@ async fn a_commit_that_changes_nothing_needs_no_approval() {
     // Drift alone starts nothing: only a new commit does.
     assert_eq!(world.step().await.phase, Phase::UpToDate);
 }
+
+/// The manifests in `docs/` are not tried on a cluster; this holds them to
+/// what is said about them.
+#[test]
+fn the_install_manifests_grant_what_is_described() {
+    use serde::Deserialize;
+
+    let documents = |text: &str| -> Vec<Value> {
+        serde_norway::Deserializer::from_str(text)
+            .map(|d| Value::deserialize(d).unwrap())
+            .collect()
+    };
+    let install = documents(include_str!("../../docs/controller-install.yaml"));
+    let console = documents(include_str!("../../docs/console-rbac-approve.yaml"));
+    let rules = |all: &[Value], name: &str| -> Vec<Value> {
+        all.iter()
+            .find(|d| d["kind"] == "Role" && d["metadata"]["name"] == name)
+            .unwrap()["rules"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    for rule in install
+        .iter()
+        .chain(&console)
+        .flat_map(|d| d["rules"].as_array().cloned().unwrap_or_default())
+    {
+        assert!(!rule.to_string().contains('*'), "{rule}");
+    }
+    let writes = |rules: &[Value]| -> Vec<String> {
+        rules
+            .iter()
+            .flat_map(|r| {
+                let on = format!("{}{}", r["resources"], r["resourceNames"]);
+                r["verbs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|v| *v != "get")
+                    .map(move |v| format!("{} {on}", v.as_str().unwrap()))
+            })
+            .collect()
+    };
+    assert_eq!(
+        writes(&rules(&console, "dhruva-console-approve")),
+        [r#"update ["configmaps"]["dhruva-approval.shop"]"#]
+    );
+    // The controller applies nothing: in the application's namespace it reads.
+    assert!(writes(&rules(&install, "dhruva-plan")).is_empty());
+    assert_eq!(
+        writes(&rules(&install, "dhruva-controller")),
+        [
+            r#"create ["configmaps"]null"#,
+            r#"update ["configmaps"]["dhruva-state.shop"]"#,
+            r#"create ["jobs"]null"#,
+        ]
+    );
+}

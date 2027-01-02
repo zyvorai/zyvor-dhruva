@@ -33,8 +33,11 @@ use crate::plan::{DigestKey, Plan};
 
 pub use step::{step, JobSpec, Keys, Managed, Repository};
 
-/// A view larger than this is not stored, and then cannot be approved.
-const LARGEST_VIEW: usize = 500 * 1024;
+/// A view larger than this is not stored, and then cannot be approved. A
+/// ConfigMap holds 1 MiB.
+const LARGEST_VIEW: usize = 300 * 1024;
+/// Reasons listed; the view has every risk and change.
+const LISTED_HOLDS: usize = 100;
 /// How much clocks of the controller and a Job may disagree, in seconds.
 const CLOCKS: u64 = 300;
 
@@ -255,11 +258,17 @@ pub fn proposal(plan: &Plan, key: &DigestKey) -> Proposal {
         view = Value::Null;
         blockers.push("the plan is too large to show; use the command line".to_string());
     }
+    let mut holds = holds(plan);
+    if holds.len() > LISTED_HOLDS {
+        let more = holds.len() - LISTED_HOLDS;
+        holds.truncate(LISTED_HOLDS);
+        holds.push(format!("and {more} more"));
+    }
     Proposal {
         commit: plan.revision().as_str().to_string(),
         digest: plan.digest(key),
         data_at_risk: plan.data_at_risk(true),
-        holds: holds(plan),
+        holds,
         blockers,
         view,
         noop,
