@@ -9,7 +9,6 @@ FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock README.md ./
 COPY src ./src
-COPY examples ./examples
 RUN cargo build --release --locked --features cli --bin dhruva
 
 FROM debian:bookworm-slim
