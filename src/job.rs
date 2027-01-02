@@ -220,7 +220,10 @@ mod tests {
             image: "i",
             service_account: "s",
             revision: &Revision::parse(&"a1".repeat(20)).unwrap(),
-            args: &["--path".to_string(), "$(ZYVOR_DHRUVA_GIT_TOKEN)".to_string()],
+            args: &[
+                "--path".to_string(),
+                "$(ZYVOR_DHRUVA_GIT_TOKEN)".to_string(),
+            ],
             secrets: Secrets {
                 digest_key: Some("digest"),
                 git_https: Some("https"),

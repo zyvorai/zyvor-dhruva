@@ -73,7 +73,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.is_ascii() || text.len() % 2 != 0 {
+    if !text.is_ascii() || !text.len().is_multiple_of(2) {
         return None;
     }
     (0..text.len())
@@ -167,9 +167,11 @@ pub struct Consent {
 
 impl Consent {
     pub fn seal(&self, seal: &Seal) -> String {
-        seal.seal(&json!({"type": "approval", "app": self.app, "commit": self.commit,
+        seal.seal(
+            &json!({"type": "approval", "app": self.app, "commit": self.commit,
             "digest": self.digest, "by": self.by, "at": self.at, "nonce": self.nonce,
-            "acceptDataLoss": self.accept_data_loss}))
+            "acceptDataLoss": self.accept_data_loss}),
+        )
     }
 
     pub fn open(seal: &Seal, sealed: &str) -> Option<Self> {
@@ -272,17 +274,11 @@ mod tests {
     #[test]
     fn a_bad_list_is_refused() {
         for name in ["", "auto-sync", "Bob", "a b", "-a"] {
-            assert!(
-                Approvers::parse(&approvers(name, TOKEN)).is_err(),
-                "{name}"
-            );
+            assert!(Approvers::parse(&approvers(name, TOKEN)).is_err(), "{name}");
         }
         assert!(Approvers::parse(&approvers("a", "")).is_err());
         assert!(Approvers::parse(r#"{"approvers": []}"#).is_err());
-        let one = format!(
-            r#"{{"name": "a", "tokenSha256": "{}"}}"#,
-            hex(&hashed("t"))
-        );
+        let one = format!(r#"{{"name": "a", "tokenSha256": "{}"}}"#, hex(&hashed("t")));
         let twice = format!(r#"{{"approvers": [{one}, {one}]}}"#);
         assert!(Approvers::parse(&twice).is_err());
     }

@@ -20,6 +20,7 @@ pub mod audit;
 pub mod cluster;
 pub mod compare;
 pub mod console;
+pub mod controller;
 pub mod data_loss;
 pub mod depmap;
 pub mod diff;

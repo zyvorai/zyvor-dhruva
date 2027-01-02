@@ -206,13 +206,13 @@ impl<'a, C: Cluster> History<'a, C> {
         self.save(app, &state).await
     }
 
-    pub(super) fn store(&self) -> Records<'_, 'a, C> {
+    pub(crate) fn store(&self) -> Records<'_, 'a, C> {
         Records(self)
     }
 }
 
 /// The engine's view of the history.
-pub(super) struct Records<'h, 'a, C>(&'h History<'a, C>);
+pub(crate) struct Records<'h, 'a, C>(&'h History<'a, C>);
 
 impl<C: Cluster> Store for Records<'_, '_, C> {
     async fn latest(&self, app: &str) -> Result<Option<Record>, StoreError> {

@@ -174,6 +174,13 @@ pub struct Kept {
     record: Value,
 }
 
+impl Apply {
+    /// Every application the live object names, this one included.
+    pub(crate) fn owners(&self) -> &[String] {
+        &self.owners
+    }
+}
+
 impl std::fmt::Debug for Apply {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Apply({})", self.target)
