@@ -101,6 +101,9 @@ enum Command {
         target: Target,
         #[arg(long)]
         approve: String,
+        /// Who approved, to keep in the history. A note, not a check.
+        #[arg(long, value_name = "NAME")]
+        approved_by: Option<String>,
         #[command(flatten)]
         run: Run,
     },
@@ -633,14 +636,15 @@ async fn run(command: Command) -> Result<bool, Failure> {
         Command::Apply {
             target,
             approve,
+            approved_by,
             run,
-        } => apply(target, &approve, run, false).await,
+        } => apply(target, &approve, approved_by, run, false).await,
         // `--approve` requires `--commit`, so the target cannot move.
         Command::Rollback {
             target,
             approve: Some(approve),
             run,
-        } => apply(target, &approve, run, true).await,
+        } => apply(target, &approve, None, run, true).await,
         Command::Rollback {
             mut target,
             approve: None,
@@ -940,7 +944,11 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             for entry in &state.history {
                 let error = entry.error.as_deref().unwrap_or("");
-                say!("{}  {}  {error}", entry.commit, entry.status);
+                let by = match &entry.approved_by {
+                    Some(name) => format!("  approved by {name}"),
+                    None => String::new(),
+                };
+                say!("{}  {}{by}  {error}", entry.commit, entry.status);
             }
             Ok(true)
         }
@@ -1306,7 +1314,13 @@ fn cancel_on_interrupt() -> CancelToken {
 }
 
 /// An approved apply, or rollback.
-async fn apply(target: Target, approve: &str, run: Run, back: bool) -> Result<bool, Failure> {
+async fn apply(
+    target: Target,
+    approve: &str,
+    approved_by: Option<String>,
+    run: Run,
+    back: bool,
+) -> Result<bool, Failure> {
     let key = key(target.key_file.clone())?;
     let (revision, yaml) = rendered(&target)?;
     let deployment = deployment(&target, revision, &yaml)?;
@@ -1314,7 +1328,7 @@ async fn apply(target: Target, approve: &str, run: Run, back: bool) -> Result<bo
     if run.force_conflicts {
         cluster = cluster.force_conflicts();
     }
-    let history = History::new(&cluster, &target.state_namespace);
+    let history = History::new(&cluster, &target.state_namespace).approved_by(approved_by);
     let cancel = cancel_on_interrupt();
     let options = Options {
         timeout: Duration::from_secs(run.timeout),

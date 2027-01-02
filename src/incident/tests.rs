@@ -31,6 +31,7 @@ fn state(error: &str) -> State {
             rendered: None,
             started: Some(T),
             finished: Some(T + 60),
+            approved_by: None,
         }],
         record: None,
     }

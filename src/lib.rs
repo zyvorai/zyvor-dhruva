@@ -14,6 +14,7 @@ pub mod advice;
 pub mod ai_explain;
 pub mod ai_review;
 pub mod ai_triage;
+pub mod approval;
 pub mod ask;
 pub mod audit;
 pub mod cluster;

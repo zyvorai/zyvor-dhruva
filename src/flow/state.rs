@@ -32,6 +32,10 @@ pub struct Summary {
     /// ended before its first change.
     pub started: Option<u64>,
     pub finished: Option<u64>,
+    /// Who the run says approved it, or [`crate::approval::AUTO_SYNC`]. `None`
+    /// for a run from the command line that names nobody. It is what the
+    /// process that applied was told, not a proof of identity.
+    pub approved_by: Option<String>,
 }
 
 /// The status of a successful removal in the history.
@@ -81,6 +85,7 @@ fn check_name(app: &str) -> Result<(), ClusterError> {
 pub struct History<'a, C> {
     cluster: &'a C,
     namespace: String,
+    approved_by: Option<String>,
 }
 
 impl<'a, C: Cluster> History<'a, C> {
@@ -88,7 +93,14 @@ impl<'a, C: Cluster> History<'a, C> {
         Self {
             cluster,
             namespace: namespace.into(),
+            approved_by: None,
         }
+    }
+
+    /// Records `name` with every run saved through this value.
+    pub fn approved_by(mut self, name: Option<String>) -> Self {
+        self.approved_by = name;
+        self
     }
 
     fn secret(&self, app: &str) -> ObjectRef {
@@ -237,6 +249,7 @@ impl<C: Cluster> Store for Records<'_, '_, C> {
             rendered: None,
             started,
             finished,
+            approved_by: self.0.approved_by.clone(),
         });
         let extra = state.history.len().saturating_sub(KEPT_SUMMARIES);
         state.history.drain(..extra);
@@ -309,7 +322,17 @@ fn encode(app: &str, state: &State) -> Value {
     let history: Vec<Value> = state
         .history
         .iter()
-        .map(|s| json!([s.commit, s.status, s.error, s.rendered, s.started, s.finished]))
+        .map(|s| {
+            json!([
+                s.commit,
+                s.status,
+                s.error,
+                s.rendered,
+                s.started,
+                s.finished,
+                s.approved_by
+            ])
+        })
         .collect();
     json!({"version": 1, "app": app, "record": record, "last": state.last, "history": history})
 }
@@ -370,6 +393,8 @@ fn decode(v: &Value) -> Option<State> {
                 rendered: text(&s[3]),
                 started: s[4].as_u64(),
                 finished: s[5].as_u64(),
+                // Absent in history written before approvers were recorded.
+                approved_by: text(&s[6]),
             })
         })
         .collect::<Option<Vec<_>>>()?;

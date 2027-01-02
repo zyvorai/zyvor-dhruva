@@ -14,6 +14,7 @@ fn deploy(commit: &str, started: Option<u64>, finished: Option<u64>) -> Summary 
         rendered: None,
         started,
         finished,
+        approved_by: None,
     }
 }
 
