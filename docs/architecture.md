@@ -12,6 +12,8 @@ The core is a library, so products such as Zorvia and Zyrion can embed it.
 3. Read the live objects and the last applied set.
 4. Show a preview. The approval covers that exact commit and plan.
 5. A Kubernetes Job applies it with server-side apply, one Job per deployment.
+   The Job plans again and refuses another plan. (The command line can also
+   apply directly, without a Job.)
 6. Wait until every object is observed and healthy, or report its error.
 7. Record the applied set.
 
@@ -30,14 +32,49 @@ that applies only the approved plan, risk flags with a named confirmation for
 data loss, deletion limited to the previewed objects by UID, a lock per
 application, the apply engine, health rules, status, rollback, removal,
 explanations from recorded and cluster evidence, a read-only MCP server, a
-Kubernetes
-adapter, a command line tool and the deploy Job manifest.
+Kubernetes adapter, a command line tool and the deploy Job manifest.
+
+Built, and **not yet tried on a real cluster**: a Dockerfile (never built), an
+approved apply inside the Job, a controller that holds each new commit for
+approval with opt-in auto-sync, approval by named people in the web console, and
+install manifests for these.
 
 ## Not built, in order
 
 1. Errors that tell a conflict from a refusal.
-2. The Job image and running the apply inside the cluster.
-3. Product integration.
+2. A published image.
+3. Webhooks, self-heal, and approving a rollback, removal, adoption or forced
+   conflict anywhere but the command line.
+4. Product integration.
+
+## The controller
+
+It applies nothing itself. For each application it resolves the ref, plans a new
+commit and stores what it found; after an approval it creates one Job. Its state
+is a ConfigMap per application, so a restart loses nothing.
+
+The rules are in `controller::decide` and `controller::settle`, which do no I/O.
+
+- The intent to start a Job is written, compare-and-swap, before the Job is
+  created. A stored intent is never acted on again: if the Job is gone and the
+  history does not show success, the outcome is "unknown" and a person decides.
+- An approval names the commit and digest. The controller plans again before it
+  accepts one, and the Job plans once more under the application's lock.
+- Auto-sync decides once, when a commit is first seen. It applies only a plan
+  with no risk, deletion, change made outside Git, ownership question or
+  [change of access](guide.md#what-counts-as-a-change-of-access), of a commit
+  the history has never run. That is wider than what the command line
+  asks to be confirmed, and only as good as the risk rules.
+- A run marked as unfinished blocks the application; `--resume` is never passed.
+
+## Approvals
+
+The console and the controller share a key that seals what they write to
+ConfigMaps, so that the right to edit a ConfigMap is not the right to approve or
+to change what an approver is shown. Whoever reads that key can forge an
+approval; so can a compromised console. The Job is not given the key: it trusts
+whoever may create Jobs in the controller's namespace, and the name in
+`--approved-by` is a record, not a proof.
 
 ## Rollback and removal
 
@@ -54,8 +91,10 @@ keeps VMs, volumes, namespaces and CRDs unless the object says `allow`.
 
 ## What competing with Argo CD takes
 
-The command line tool of stage 1 exists; its install manifest does not. Nothing
-from stages 2 to 5 exists.
+The command line tool of stage 1 exists. Of stage 2, watching Git by polling and
+opt-in auto-sync exist, untried on a real cluster; webhooks and self-heal do not.
+Of stage 3, only named approvers and a record of who approved exist. Nothing
+from stages 4 and 5 exists, beyond the web console.
 
 | Stage | Needed |
 |---|---|
@@ -69,7 +108,9 @@ from stages 2 to 5 exists.
 
 Nothing calls a model. Anything that gives one context or takes advice from one
 follows these rules: the model gets redacted, size-limited data labelled
-untrusted; it has no cluster or Git write credential and cannot approve; output
+untrusted; it has no cluster or Git write credential and cannot approve or apply
+(the MCP server has no such tool, the controller calls no model, and a model
+must be given neither an approver token nor the approval key); output
 is text, a typed request from a fixed set or a patch for review, never a
 command; redaction fails closed; and the core works with no model at all.
 
@@ -92,5 +133,8 @@ command; redaction fails closed; and the core works with no model at all.
 | `vm_health` | Whether a KubeVirt VM is stopped on purpose or broken, and why it needs a restart |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
 | `job` | The manifest of the Job a deployment runs in |
+| `controller` | Plans new commits, holds them, and starts a Job for an approval |
+| `approval` | Named approvers and sealed approval records |
+| `console` | The web console, and the one write it may make |
 | `timeline` | Deployments and Kubernetes events in order of time |
 | `depmap` | What depends on what, from owner and object references (`dhruva map`) |

@@ -1,14 +1,16 @@
 // Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! A web console that reads and never changes: applications, their state and
-//! history, the plan, drift and explanations, as JSON for a page.
+//! A web console: applications, their state and history, the plan, drift and
+//! explanations, as JSON for a page. [`Console`] only reads. Approving is a
+//! separate part, [`approve::Desk`], that is off unless approvers are named.
 //!
-//! Like [`crate::mcp`] it holds the cluster as [`ReadOnly`], does not read the
-//! digest key and shows no digest. It sends names, field paths, actions and
+//! Like [`crate::mcp`], [`Console`] holds the cluster as [`ReadOnly`], does not
+//! read the digest key and shows no digest. It sends names, field paths, actions and
 //! risks, never values of manifests or live objects, and never the free text of
 //! cluster messages or errors.
 
+pub mod approve;
 #[cfg(feature = "cli")]
 pub mod serve;
 #[cfg(test)]
@@ -67,6 +69,47 @@ pub fn asset(path: &str) -> Option<Reply> {
         "/style.css" => Some(Reply::asset("text/css; charset=utf-8", STYLE)),
         _ => None,
     }
+}
+
+/// What a page may show of [`crate::Plan::preview`]: only what is named here,
+/// since a preview also holds values and the digest.
+pub(crate) fn plan_view(preview: &Value) -> Value {
+    let list = |field: &str| preview[field].as_array().cloned().unwrap_or_default();
+    let pick = |item: &Value, names: &[&str]| {
+        let mut out = serde_json::Map::new();
+        for name in names {
+            if let Some(value) = item.get(*name) {
+                out.insert((*name).into(), value.clone());
+            }
+        }
+        Value::Object(out)
+    };
+    let apply: Vec<Value> = list("apply")
+        .iter()
+        .map(|item| {
+            let mut out = pick(item, &["object", "action", "drift", "restartNeeded"]);
+            let paths: Vec<&Value> = item["changes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| &c["path"])
+                .collect();
+            out["paths"] = json!(paths);
+            out["ownedElsewhere"] = json!(item.get("ownedBy").is_some());
+            out
+        })
+        .collect();
+    let each = |field: &str, names: &[&str]| -> Vec<Value> {
+        list(field).iter().map(|i| pick(i, names)).collect()
+    };
+    json!({
+        "summary": preview["summary"],
+        "apply": apply,
+        "delete": each("delete", &["object"]),
+        "keep": each("keep", &["object", "reason"]),
+        "leftAlone": preview["leftAlone"],
+        "risks": each("risks", &["object", "kind", "reason"]),
+    })
 }
 
 pub struct Console<C, S> {
@@ -162,7 +205,8 @@ impl<C: Evidence, S: Source> Console<C, S> {
             .rev()
             .map(|run| {
                 json!({"commit": run.commit, "status": run.status,
-                    "started": run.started, "finished": run.finished})
+                    "started": run.started, "finished": run.finished,
+                    "approvedBy": run.approved_by})
             })
             .collect();
         Ok(json!({
@@ -196,44 +240,9 @@ impl<C: Evidence, S: Source> Console<C, S> {
         // No digest leaves this function, so the key protects nothing.
         let key = DigestKey::new(&[0; 32]).ok_or(())?;
         let preview = plan.preview(&key);
-        // Only what is named here is sent: a preview also holds values.
-        let list = |field: &str| preview[field].as_array().cloned().unwrap_or_default();
-        let pick = |item: &Value, names: &[&str]| {
-            let mut out = serde_json::Map::new();
-            for name in names {
-                if let Some(value) = item.get(*name) {
-                    out.insert((*name).into(), value.clone());
-                }
-            }
-            Value::Object(out)
-        };
-        let apply: Vec<Value> = list("apply")
-            .iter()
-            .map(|item| {
-                let mut out = pick(item, &["object", "action", "drift", "restartNeeded"]);
-                let paths: Vec<&Value> = item["changes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|c| &c["path"])
-                    .collect();
-                out["paths"] = json!(paths);
-                out["ownedElsewhere"] = json!(item.get("ownedBy").is_some());
-                out
-            })
-            .collect();
-        let each = |field: &str, names: &[&str]| -> Vec<Value> {
-            list(field).iter().map(|i| pick(i, names)).collect()
-        };
-        Ok(json!({
-            "commit": deployment.revision.as_str(),
-            "summary": preview["summary"],
-            "apply": apply,
-            "delete": each("delete", &["object"]),
-            "keep": each("keep", &["object", "reason"]),
-            "leftAlone": preview["leftAlone"],
-            "risks": each("risks", &["object", "kind", "reason"]),
-        }))
+        let mut view = plan_view(&preview);
+        view["commit"] = deployment.revision.as_str().into();
+        Ok(view)
     }
 
     async fn drift(&self, app: &App) -> Result<Value, ()> {

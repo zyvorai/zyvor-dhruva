@@ -15,8 +15,10 @@ use serde_json::Value;
 use zyvor_dhruva::ai_explain;
 use zyvor_dhruva::ai_review;
 use zyvor_dhruva::ai_triage;
+use zyvor_dhruva::approval::{Approvers, Seal};
 use zyvor_dhruva::ask;
-use zyvor_dhruva::console::{serve as http, Console};
+use zyvor_dhruva::console::{approve::Desk, serve as http, Console};
+use zyvor_dhruva::controller::{self, JobSpec, Keys, Managed, Repository};
 use zyvor_dhruva::data_loss;
 use zyvor_dhruva::depmap;
 use zyvor_dhruva::doctor;
@@ -101,6 +103,9 @@ enum Command {
         target: Target,
         #[arg(long)]
         approve: String,
+        /// Who approved, to keep in the history. A note, not a check.
+        #[arg(long, value_name = "NAME")]
+        approved_by: Option<String>,
         #[command(flatten)]
         run: Run,
     },
@@ -170,8 +175,12 @@ enum Command {
         #[command(subcommand)]
         what: Explain,
     },
+    /// Watch each application's ref, plan new commits and apply, in a Job,
+    /// what an approver approved. Applications with `autoSync` are applied
+    /// without approval when nothing needs confirming.
+    Controller(ControllerArgs),
     /// Serve a web console that shows applications, plans and drift. It only
-    /// reads.
+    /// reads, unless approvers are named.
     Console {
         /// The applications, as for `mcp`.
         #[arg(long)]
@@ -188,6 +197,15 @@ enum Command {
         /// Private key, PEM.
         #[arg(long, requires = "tls_cert")]
         tls_key: Option<PathBuf>,
+        /// Lets the people in this file approve what the controller holds.
+        #[arg(long, requires = "approval_key_file")]
+        approvers_file: Option<PathBuf>,
+        /// The key shared with the controller, at least 32 bytes.
+        #[arg(long, requires = "approvers_file")]
+        approval_key_file: Option<PathBuf>,
+        /// The controller's namespace.
+        #[arg(long, default_value = "zyvor-dhruva")]
+        controller_namespace: String,
     },
     /// Serve the Model Context Protocol on standard input and output, for an
     /// agent to read. It cannot approve or change anything.
@@ -342,6 +360,44 @@ enum Command {
     },
 }
 
+#[derive(Args)]
+struct ControllerArgs {
+    /// The applications, as for `mcp`, each with `autoSync`, `serviceAccount`
+    /// and `timeout` if wanted.
+    #[arg(long)]
+    config: PathBuf,
+    /// Where the controller keeps its ConfigMaps and runs Jobs.
+    #[arg(long, default_value = "zyvor-dhruva")]
+    namespace: String,
+    /// The image of the deploy Job.
+    #[arg(long)]
+    image: String,
+    /// The digest key. It is not created here.
+    #[arg(long, env = "ZYVOR_DHRUVA_KEY_FILE")]
+    key_file: PathBuf,
+    /// The key shared with the console, at least 32 bytes.
+    #[arg(long)]
+    approval_key_file: PathBuf,
+    /// Secret the Job reads the digest key from, under `key`.
+    #[arg(long, default_value = "dhruva-digest-key")]
+    key_secret: String,
+    /// Secret with `username`, `token` and `host` for the Job.
+    #[arg(long)]
+    git_https_secret: Option<String>,
+    /// Secret with `key` and `known_hosts` for the Job.
+    #[arg(long)]
+    git_ssh_secret: Option<String>,
+    /// Seconds between looks at each application.
+    #[arg(long, default_value_t = 60)]
+    interval: u64,
+    /// Seconds after which a deploy Job is stopped.
+    #[arg(long, default_value_t = 3600)]
+    job_deadline: u32,
+    /// Look at every application once and exit.
+    #[arg(long)]
+    once: bool,
+}
+
 #[derive(Subcommand)]
 // Parsed once, so the size difference costs nothing.
 #[allow(clippy::large_enum_variant)]
@@ -443,6 +499,13 @@ struct Target {
     /// Allow `file://` repositories, for trying things out.
     #[arg(long, hide = true)]
     allow_file: bool,
+    // Only a configuration file sets these, for the controller.
+    #[arg(skip)]
+    auto_sync: bool,
+    #[arg(skip)]
+    service_account: Option<String>,
+    #[arg(skip)]
+    timeout: Option<u64>,
 }
 
 struct Tokio(Instant);
@@ -633,14 +696,15 @@ async fn run(command: Command) -> Result<bool, Failure> {
         Command::Apply {
             target,
             approve,
+            approved_by,
             run,
-        } => apply(target, &approve, run, false).await,
+        } => apply(target, &approve, approved_by, run, false).await,
         // `--approve` requires `--commit`, so the target cannot move.
         Command::Rollback {
             target,
             approve: Some(approve),
             run,
-        } => apply(target, &approve, run, true).await,
+        } => apply(target, &approve, None, run, true).await,
         Command::Rollback {
             mut target,
             approve: None,
@@ -804,7 +868,16 @@ async fn run(command: Command) -> Result<bool, Failure> {
             token_file,
             tls_cert,
             tls_key,
-        } => web(config, listen, token_file, tls_cert.zip(tls_key)).await,
+            approvers_file,
+            approval_key_file,
+            controller_namespace,
+        } => {
+            let approvals = approvers_file
+                .zip(approval_key_file)
+                .map(|(people, key)| (people, key, controller_namespace));
+            web(config, listen, token_file, tls_cert.zip(tls_key), approvals).await
+        }
+        Command::Controller(args) => control(args).await,
         Command::Explain {
             what:
                 Explain::Migration {
@@ -940,7 +1013,11 @@ async fn run(command: Command) -> Result<bool, Failure> {
                 .await?;
             for entry in &state.history {
                 let error = entry.error.as_deref().unwrap_or("");
-                say!("{}  {}  {error}", entry.commit, entry.status);
+                let by = match &entry.approved_by {
+                    Some(name) => format!("  approved by {name}"),
+                    None => String::new(),
+                };
+                say!("{}  {}{by}  {error}", entry.commit, entry.status);
             }
             Ok(true)
         }
@@ -1161,6 +1238,9 @@ fn configured(value: &Value) -> Result<Target, Failure> {
         state_namespace: "default".into(),
         key_file: None,
         allow_file: false,
+        auto_sync: false,
+        service_account: None,
+        timeout: None,
     };
     for (name, value) in value.as_object().ok_or("each application is an object")? {
         let wrong = || format!("`{name}` is unknown or has the wrong type");
@@ -1182,6 +1262,9 @@ fn configured(value: &Value) -> Result<Target, Failure> {
             "allowKind" => target.allow_kind = list()?,
             "allowClusterKind" => target.allow_cluster_kind = list()?,
             "stateNamespace" => target.state_namespace = text()?,
+            "autoSync" => target.auto_sync = value.as_bool().ok_or_else(wrong)?,
+            "serviceAccount" => target.service_account = Some(text()?),
+            "timeout" => target.timeout = Some(value.as_u64().ok_or_else(wrong)?),
             _ => return Err(wrong().into()),
         }
     }
@@ -1237,11 +1320,27 @@ async fn web(
     listen: std::net::SocketAddr,
     token_file: Option<PathBuf>,
     tls: Option<(PathBuf, PathBuf)>,
+    approvals: Option<(PathBuf, PathBuf, String)>,
 ) -> Result<bool, Failure> {
     let token = token_file
         .map(|path| std::fs::read_to_string(path).map(|t| t.trim().to_string()))
         .transpose()?;
-    let settings = http::Settings { listen, token, tls };
+    let approvals = approvals
+        .map(|(people, key, namespace)| -> Result<_, Failure> {
+            let people = Approvers::parse(&std::fs::read_to_string(people)?)?;
+            Ok((people, approval_key(&key)?, namespace))
+        })
+        .transpose()?;
+    let (approvers, desk) = match approvals {
+        Some((people, seal, namespace)) => (Some(people), Some((seal, namespace))),
+        None => (None, None),
+    };
+    let settings = http::Settings {
+        listen,
+        token,
+        tls,
+        approvers,
+    };
     settings.check()?;
     let scheme = if settings.tls.is_some() {
         "https"
@@ -1249,16 +1348,157 @@ async fn web(
         "http"
     };
     let source = Blocking(Configured::read(&config)?);
-    let console = std::sync::Arc::new(Console::new(cluster().await?, source));
-    let api: http::Api = std::sync::Arc::new(move |path: String| {
-        let console = console.clone();
-        Box::pin(async move { console.api(&path).await })
-    });
+    let apps = source.0 .0.iter().map(|t| t.app.clone()).collect();
+    let desk = match desk {
+        Some((seal, namespace)) => {
+            warn_line!("console: approvals are on, for the controller in {namespace}");
+            Some(Desk::new(cluster().await?, namespace, seal, apps))
+        }
+        None => None,
+    };
+    let api = http::api(Console::new(cluster().await?, source), desk);
     http::serve(settings, api, |bound| {
         warn_line!("console: {scheme}://{bound}/");
     })
     .await?;
     Ok(true)
+}
+
+fn approval_key(path: &std::path::Path) -> Result<Seal, Failure> {
+    Seal::new(&std::fs::read(path)?)
+        .ok_or_else(|| "the approval key file needs at least 32 bytes".into())
+}
+
+/// The repository of one application, for the controller. Fetching blocks.
+struct Watched(Target);
+
+impl Repository for Watched {
+    fn head(&self) -> Result<Revision, String> {
+        tokio::task::block_in_place(|| {
+            let target = &self.0;
+            let options = source::Options {
+                allow_file: target.allow_file,
+                ..source::Options::default()
+            }
+            .ssh_from_env(&target.repo)
+            .https_from_env(&target.repo)
+            .map_err(|e| e.to_string())?;
+            source::resolve(&target.repo, &target.reference, &options).map_err(|e| e.to_string())
+        })
+    }
+
+    fn render(&self, commit: &Revision) -> Result<mcp::Rendered, String> {
+        let source = Configured(vec![self.0.clone()]);
+        tokio::task::block_in_place(|| mcp::Source::render(&source, &self.0.app, Some(commit)))
+    }
+}
+
+/// The options of `apply` that plan exactly as the controller does. Written
+/// `--name=value`, so that no value can be read as another option.
+fn apply_args(target: &Target) -> Vec<String> {
+    let mut args = vec!["apply".to_string()];
+    let mut option = |name: &str, value: &str| args.push(format!("--{name}={value}"));
+    option("app", &target.app);
+    option("repo", &target.repo);
+    option("path", &target.path);
+    option("namespace", &target.namespace);
+    option("state-namespace", &target.state_namespace);
+    for namespace in &target.allow_namespace {
+        option("allow-namespace", namespace);
+    }
+    for kind in &target.allow_kind {
+        option("allow-kind", kind);
+    }
+    for kind in &target.allow_cluster_kind {
+        option("allow-cluster-kind", kind);
+    }
+    if let Some(kustomize) = &target.kustomize {
+        option("kustomize", &kustomize.to_string_lossy());
+    }
+    if let Some(timeout) = target.timeout {
+        option("timeout", &timeout.to_string());
+    }
+    args
+}
+
+fn managed(target: &Target, args: &ControllerArgs) -> Managed {
+    Managed {
+        app: target.app.clone(),
+        state_namespace: target.state_namespace.clone(),
+        auto_sync: target.auto_sync,
+        job: JobSpec {
+            image: args.image.clone(),
+            service_account: target
+                .service_account
+                .clone()
+                .unwrap_or_else(|| format!("dhruva-deploy-{}", target.app)),
+            args: apply_args(target),
+            digest_key_secret: args.key_secret.clone(),
+            git_https_secret: args.git_https_secret.clone(),
+            git_ssh_secret: args.git_ssh_secret.clone(),
+            deadline_seconds: args.job_deadline,
+        },
+    }
+}
+
+/// Looks at every application, forever unless `--once`. It keeps nothing in
+/// memory that matters, so it can be stopped at any moment.
+async fn control(args: ControllerArgs) -> Result<bool, Failure> {
+    let keys = Keys {
+        // Read, never created: a new key would match nothing the Job computes.
+        digest: DigestKey::new(&std::fs::read(&args.key_file)?)
+            .ok_or("the key file needs at least 32 bytes")?,
+        approval: approval_key(&args.approval_key_file)?,
+    };
+    let apps: Vec<(Managed, Watched)> = Configured::read(&args.config)?
+        .0
+        .into_iter()
+        .map(|target| (managed(&target, &args), Watched(target)))
+        .collect();
+    let mut names: Vec<&str> = apps.iter().map(|(m, _)| m.app.as_str()).collect();
+    names.sort_unstable();
+    if names.windows(2).any(|w| w[0] == w[1]) {
+        return Err("two applications have the same name".into());
+    }
+    let cluster = cluster().await?;
+    for (app, _) in apps.iter().filter(|(m, _)| m.auto_sync) {
+        warn_line!(
+            "controller: {}: auto-sync is on; commits nobody approved will be applied",
+            app.app
+        );
+    }
+    let mut last = std::collections::BTreeMap::new();
+    loop {
+        let mut fine = true;
+        for (app, repository) in &apps {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs();
+            let found =
+                controller::step(&cluster, repository, &args.namespace, app, &keys, now).await;
+            let line = match found {
+                Ok(state) => {
+                    let by = state.attempt.as_ref().map_or("", |a| a.by.as_str());
+                    let note = state.note.as_deref().unwrap_or("");
+                    let commit = state.commit;
+                    format!("{} {commit} {by} {note}", state.phase.as_str())
+                }
+                Err(e) => {
+                    fine = false;
+                    format!("error: {e}")
+                }
+            };
+            // Said once, not at every look.
+            if last.get(&app.app) != Some(&line) {
+                warn_line!("controller: {}: {line}", app.app);
+                last.insert(app.app.clone(), line);
+            }
+        }
+        if args.once {
+            return Ok(fine);
+        }
+        tokio::time::sleep(Duration::from_secs(args.interval.max(5))).await;
+    }
 }
 
 /// One request per line, one answer per line. Standard output carries nothing
@@ -1306,7 +1546,13 @@ fn cancel_on_interrupt() -> CancelToken {
 }
 
 /// An approved apply, or rollback.
-async fn apply(target: Target, approve: &str, run: Run, back: bool) -> Result<bool, Failure> {
+async fn apply(
+    target: Target,
+    approve: &str,
+    approved_by: Option<String>,
+    run: Run,
+    back: bool,
+) -> Result<bool, Failure> {
     let key = key(target.key_file.clone())?;
     let (revision, yaml) = rendered(&target)?;
     let deployment = deployment(&target, revision, &yaml)?;
@@ -1314,7 +1560,7 @@ async fn apply(target: Target, approve: &str, run: Run, back: bool) -> Result<bo
     if run.force_conflicts {
         cluster = cluster.force_conflicts();
     }
-    let history = History::new(&cluster, &target.state_namespace);
+    let history = History::new(&cluster, &target.state_namespace).approved_by(approved_by);
     let cancel = cancel_on_interrupt();
     let options = Options {
         timeout: Duration::from_secs(run.timeout),
@@ -1668,4 +1914,65 @@ fn summary(preview: &Value) {
     }
     risks(preview);
     say!("{}", preview["summary"]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_configuration_turns_auto_sync_on_only_when_it_says_so() {
+        let app = serde_json::json!({"app": "shop", "repo": "https://host/repo"});
+        assert!(!configured(&app).unwrap().auto_sync);
+        for wrong in [serde_json::json!("true"), serde_json::json!(1)] {
+            let mut app = app.clone();
+            app["autoSync"] = wrong;
+            assert!(configured(&app).is_err());
+        }
+    }
+
+    #[test]
+    fn the_sample_of_the_install_manifest_is_a_configuration() {
+        let manifest = include_str!("../../docs/controller-install.yaml");
+        let start = manifest.find("{\"apps\"").unwrap();
+        let end = start + manifest[start..].find("}]}").unwrap() + 3;
+        let sample: Value = serde_json::from_str(&manifest[start..end]).unwrap();
+        let target = configured(&sample["apps"][0]).unwrap();
+        assert!(!target.auto_sync);
+    }
+
+    /// The Job must plan what the controller planned, or it refuses.
+    #[test]
+    fn the_job_is_given_the_options_of_the_configuration() {
+        let target = configured(&serde_json::json!({"app": "shop",
+            "repo": "https://host/repo", "ref": "prod", "path": "-deploy",
+            "namespace": "web", "allowNamespace": ["db"], "allowKind": ["/Secret"],
+            "allowClusterKind": ["/Namespace"], "stateNamespace": "state",
+            "timeout": 90}))
+        .unwrap();
+        let mut args = vec!["dhruva".to_string()];
+        args.extend(apply_args(&target));
+        args.extend(
+            ["--commit", "c", "--approve", "d", "--approved-by", "alice"].map(String::from),
+        );
+        let Command::Apply {
+            target: parsed,
+            run,
+            approved_by,
+            ..
+        } = Cli::try_parse_from(args).unwrap().command
+        else {
+            panic!("not an apply");
+        };
+        assert_eq!(parsed.repo, target.repo);
+        assert_eq!(parsed.path, "-deploy");
+        assert_eq!(parsed.namespace, "web");
+        assert_eq!(parsed.allow_namespace, ["db"]);
+        assert_eq!(parsed.allow_kind, ["/Secret"]);
+        assert_eq!(parsed.allow_cluster_kind, ["/Namespace"]);
+        assert_eq!(parsed.state_namespace, "state");
+        assert_eq!(run.timeout, 90);
+        assert!(!run.adopt && !run.force_conflicts && !run.resume);
+        assert_eq!(approved_by.as_deref(), Some("alice"));
+    }
 }

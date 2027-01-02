@@ -686,6 +686,19 @@ mod tests {
         .await;
         let tools = listed["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), TOOLS.len());
+        // A model must never be able to approve or apply: add no such tool.
+        let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "list_apps",
+                "app_status",
+                "app_history",
+                "plan",
+                "explain_plan",
+                "explain_apply"
+            ]
+        );
         for tool in tools {
             assert_eq!(tool["annotations"]["readOnlyHint"], true);
             let name = tool["name"].as_str().unwrap();

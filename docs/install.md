@@ -22,4 +22,7 @@ first copy, build or use. See [LICENSE](../LICENSE).
 Permissions to start from: [rbac.yaml](rbac.yaml), an example not yet tried on a
 real cluster.
 
+To run it in a cluster there is a [Dockerfile](../Dockerfile), which has not
+been built or tried, and [the controller](guide.md#the-controller).
+
 Next: [your first deployment](tutorials/01-first-deployment.md).

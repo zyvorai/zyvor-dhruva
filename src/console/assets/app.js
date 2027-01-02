@@ -77,9 +77,14 @@ function token() {
   try { return sessionStorage.getItem('token'); } catch (e) { return null; }
 }
 
-async function get(path) {
+async function get(path, send) {
   const headers = token() ? { Authorization: `Bearer ${token()}` } : {};
-  const response = await fetch(path, { headers, cache: 'no-store' });
+  const options = { headers, cache: 'no-store' };
+  if (send) {
+    headers['Content-Type'] = 'application/json';
+    Object.assign(options, { method: 'POST', body: JSON.stringify(send) });
+  }
+  const response = await fetch(path, options);
   const body = await response.json();
   if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status });
   return body;
@@ -107,7 +112,7 @@ function signIn(message) {
     el('div', { class: `field ${token() ? 'shake' : ''}` }, icon('key'), input, reveal),
     el('button', { class: 'primary', type: 'submit' }, 'Sign in'),
     el('div', { class: 'features' },
-      [['shield', 'Read only'], ['diff', 'Plan and drift'], ['lock', 'No Secrets shown']].map(([name, text]) =>
+      [['shield', 'Approvers approve'], ['diff', 'Plan and drift'], ['lock', 'No Secrets shown']].map(([name, text]) =>
         el('span', {}, icon(name), text))),
     help);
   form.addEventListener('submit', (event) => {
@@ -177,16 +182,16 @@ async function overview(name) {
   'app', o.health === 'failed' ? 'red' : o.state === 'in sync' ? 'green' : 'amber')),
   'Nothing is tracked yet.'),
   heading('History', 'clock'),
-  card(app.history.map((run) => item(short(run.commit), when(run.finished || run.started),
+  card(app.history.map((run) => item(short(run.commit), [when(run.finished || run.started),
+    run.approvedBy ? `approved by ${run.approvedBy}` : ''].filter(Boolean).join(' · '),
     pill(run.status, run.status === 'failed' ? 'bad' : 'good'),
     run.status === 'failed' ? 'alert' : 'check', run.status === 'failed' ? 'red' : 'green')), 'No deployment is recorded.')];
 }
 
-async function plan(name) {
-  const p = await get(`/api/apps/${name}/plan`);
+// The risks and changes of a plan, as the server picked them.
+function changesOf(p) {
   const changes = p.apply.filter((a) => a.action !== 'unchanged' || a.ownedElsewhere);
-  return [el('p', { class: 'lead' }, `What applying commit ${short(p.commit)} would do. Nothing is approved here, and values are not shown.`),
-    heading('Risks', 'shield'),
+  return [heading('Risks', 'shield'),
     card(p.risks.map((r) => item(r.object, r.reason, pill(r.kind, 'bad'), 'alert', 'red')), 'No risk was found. That is not proof the change is safe.'),
     heading('Changes', 'diff'),
     card([
@@ -197,6 +202,78 @@ async function plan(name) {
       p.delete.map((d) => item(d.object, '', pill('delete', 'bad'), 'trash', 'red')),
       p.keep.map((k) => item(k.object, k.reason, pill('keep'), 'lock', 'purple')),
     ].flat(), 'The cluster already matches this commit.')];
+}
+
+async function plan(name) {
+  const p = await get(`/api/apps/${name}/plan`);
+  return [el('p', { class: 'lead' }, `What applying commit ${short(p.commit)} would do now. Nothing is approved on this tab, and values are not shown.`),
+    changesOf(p)];
+}
+
+// A token typed here replaces the one this tab holds.
+function approverSignIn() {
+  const input = el('input', { type: 'password', autocomplete: 'off', placeholder: 'Your approver token', 'aria-label': 'Approver token' });
+  const form = el('form', { class: 'card approve' },
+    el('p', {}, 'Only a named approver can approve. The view token cannot.'),
+    el('div', { class: 'field' }, icon('key'), input),
+    el('button', { class: 'primary', type: 'submit' }, 'Continue'));
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    try { sessionStorage.setItem('token', input.value.trim()); } catch (e) { /* kept for nothing */ }
+    render();
+  });
+  return form;
+}
+
+// Sends back the very commit and digest that are on the screen.
+function approveForm(name, p) {
+  const named = p.dataAtRisk.map((object) => {
+    const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': `Type ${object}` });
+    return { object, input, row: el('label', {}, 'Data is at risk. To accept, type ', el('code', {}, object), el('div', { class: 'field' }, input)) };
+  });
+  const status = el('p', { class: 'note', role: 'status' });
+  const button = el('button', { class: 'primary', type: 'submit' }, `Approve commit ${short(p.commit)}`);
+  const form = el('form', { class: 'card approve' },
+    el('p', {}, `Signed in as ${p.you}. This approves exactly the plan above.`),
+    el('p', { class: 'sub' }, 'commit ', el('code', {}, p.commit)),
+    el('p', { class: 'sub' }, 'plan digest ', el('code', {}, p.digest)),
+    named.map((n) => n.row), button, status);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      await get(`/api/approvals/${name}`, {
+        commit: p.commit,
+        digest: p.digest,
+        acceptDataLoss: named.filter((n) => n.input.value === n.object).map((n) => n.object),
+      });
+      status.textContent = 'Handed to the controller. Refresh to follow it.';
+    } catch (error) {
+      button.disabled = false;
+      status.textContent = error.message;
+    }
+  });
+  return form;
+}
+
+const PHASES = { pending: 'Waiting for approval', launching: 'Starting', running: 'Applying', succeeded: 'Applied',
+  failed: 'The apply failed', unknown: 'How the last apply ended cannot be told', upToDate: 'Nothing to apply',
+  blocked: 'Needs a person', error: 'The commit could not be planned' };
+
+async function approve(name) {
+  const p = await get(`/api/approvals/${name}`);
+  if (!p.phase) return [el('p', { class: 'lead' }, 'The controller has not looked at this application yet.')];
+  const lines = (list, tone) => card(list.map((text) =>
+    el('div', { class: 'item' }, tile('alert', tone), el('div', { class: 'body' }, text))), 'None.');
+  const out = [el('p', { class: 'lead' }, `${PHASES[p.phase] || p.phase}: commit ${short(p.commit)}.`),
+    p.note ? el('p', { class: 'note bad' }, p.note) : null,
+    p.attempt ? el('p', { class: 'sub' }, `Last run: commit ${short(p.attempt.commit)}, approved by ${p.attempt.by}, ${p.attempt.outcome || 'not over'}.`) : null];
+  if (p.phase !== 'pending') return out;
+  if (p.holds.length) out.push(heading('Why a person has to decide', 'shield'), lines(p.holds, 'amber'));
+  if (p.plan) out.push(changesOf(p.plan));
+  if (p.blockers.length) out.push(heading('Cannot be approved here', 'lock'), lines(p.blockers, 'red'));
+  else out.push(p.digest ? approveForm(name, p) : approverSignIn());
+  return out;
 }
 
 async function drift(name) {
@@ -229,8 +306,13 @@ async function render() {
   const mine = ++turn;
   const [, name, tab = ''] = location.hash.split('/');
   const safe = name && /^[a-z0-9-]+$/.test(name) ? name : null;
-  const chosen = tabs.find((t) => t[0] === tab) || tabs[0];
-  const head = safe ? [el('h1', {}, safe), el('div', { class: 'tabs' }, tabs.map(([id, label, , name]) => {
+  // Without approvers the server does not know this path.
+  const approvals = await get('/api/approvals').then((a) => a.enabled, () => false);
+  if (mine !== turn) return;
+  document.getElementById('mode').textContent = approvals ? 'Approvals on' : 'Read only';
+  const shown = approvals ? [...tabs, ['approve', 'Approve', approve, 'check']] : tabs;
+  const chosen = shown.find((t) => t[0] === tab) || shown[0];
+  const head = safe ? [el('h1', {}, safe), el('div', { class: 'tabs' }, shown.map(([id, label, , name]) => {
     const link = el('a', { href: `#/${safe}${id ? `/${id}` : ''}` }, icon(name), label);
     if (id === chosen[0]) link.setAttribute('aria-current', 'page');
     return link;

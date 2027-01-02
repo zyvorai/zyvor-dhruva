@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- `dhruva controller`: watches each application's ref, plans new commits and
+  waits for approval, then applies in one Job. Auto-sync is opt-in per
+  application, off by default, applies commits nobody approved, and holds any
+  plan with a risk, deletion, drift or ownership question, or one that changes
+  what something can access: a service account, token mounting, Secret or
+  credential reference, `csi` volume or `ServiceAccount` object, in new and
+  existing objects of any kind. A new image or command is not held, nor is
+  access given by a field whose name does not say so. **Not yet tried on a real
+  cluster.**
+- Web console: named approvers, each with their own token, can approve what the
+  controller holds. Off unless `--approvers-file` is given. Only approvers are
+  sent the plan digest.
+- A `Dockerfile` (not yet built; no image is published), install manifests
+  `docs/controller-install.yaml` and `docs/console-rbac-approve.yaml` (not yet
+  applied to a cluster).
+- `apply --approved-by` and the history record who approved; `auto-sync` is
+  recorded as such. History written before is read as before.
+- The deploy Job mounts the digest key and Git credentials from Secrets, escapes
+  `$` in its arguments and is removed 7 days after it ends. `DeployJob` has a new
+  field, `secrets`, `Summary` has `approved_by`, and `console::serve` takes
+  `approvers` and calls its handler with a `Call`.
 - `explain plan` and `explain apply`: with `--ai` and `--model-command`, a
   model also explains the evidence, citing it. It gets no values or cluster
   messages and decides nothing; `--ai-record` keeps what was sent and answered.

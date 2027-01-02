@@ -1,0 +1,279 @@
+# Copyright 2027 Zyvor AI Labs · https://zyvor.dev
+# SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+#
+# The controller and one application, `shop`, deployed into namespace `shop`.
+# NOT TRIED ON A REAL CLUSTER, and the image is not published: build it from the
+# Dockerfile and change both places that name it.
+#
+# Make the two keys first, once. Neither belongs in Git.
+#   kubectl create namespace zyvor-dhruva
+#   openssl rand 32 > digest.key && openssl rand 32 > approval.key
+#   kubectl -n zyvor-dhruva create secret generic dhruva-digest-key --from-file=key=digest.key
+#   kubectl -n zyvor-dhruva create secret generic dhruva-approval-key --from-file=key=approval.key
+#   kubectl create namespace shop
+#   kubectl apply -f docs/controller-install.yaml
+#
+# Keep namespace `zyvor-dhruva` for dhruva alone. Whoever can create a Job or a
+# pod there can use any of its service accounts and Secrets, the controller
+# included: its right to create Jobs is in effect the right to deploy.
+#
+# For each further application add: its entry in `apps.json`; its names to the
+# two `resourceNames` lists of the controller's Role; and a ServiceAccount and
+# Roles like those of `shop`.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zyvor-dhruva
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dhruva-apps
+  namespace: zyvor-dhruva
+data:
+  # "autoSync": true applies commits that nobody approved.
+  apps.json: |
+    {"apps": [{
+      "app": "shop",
+      "repo": "https://github.com/you/repo",
+      "ref": "main",
+      "path": "deploy",
+      "namespace": "shop",
+      "stateNamespace": "zyvor-dhruva",
+      "autoSync": false
+    }]}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dhruva-controller
+  namespace: zyvor-dhruva
+---
+# The controller's own records and its Jobs. It cannot list, delete or watch.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dhruva-controller
+  namespace: zyvor-dhruva
+rules:
+  # `create` cannot be limited to names.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["dhruva-state.shop"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["dhruva-approval.shop"]
+    verbs: ["get"]
+  # The history, which the Job writes.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["zyvor-dhruva.shop"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dhruva-controller
+  namespace: zyvor-dhruva
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dhruva-controller
+subjects:
+  - kind: ServiceAccount
+    name: dhruva-controller
+    namespace: zyvor-dhruva
+---
+# Planning reads objects by name. List only the kinds the application has. Add
+# `secrets` only if it keeps Secrets in Git.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dhruva-plan
+  namespace: shop
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps", "services"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get"]
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachines"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dhruva-plan
+  namespace: shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dhruva-plan
+subjects:
+  - kind: ServiceAccount
+    name: dhruva-controller
+    namespace: zyvor-dhruva
+---
+# The deploy Job of `shop`. The same rights as docs/rbac.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dhruva-deploy-shop
+  namespace: zyvor-dhruva
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dhruva-deploy
+  namespace: shop
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps", "services"]
+    verbs: ["get", "create", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "create", "patch", "delete"]
+  # No delete for VMs: it takes the disks made from their templates with it.
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachines"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dhruva-deploy
+  namespace: shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dhruva-deploy
+subjects:
+  - kind: ServiceAccount
+    name: dhruva-deploy-shop
+    namespace: zyvor-dhruva
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dhruva-history-shop
+  namespace: zyvor-dhruva
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["zyvor-dhruva.shop"]
+    verbs: ["get", "patch"]
+  # The lock.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["zyvor-dhruva.shop"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dhruva-history-shop
+  namespace: zyvor-dhruva
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dhruva-history-shop
+subjects:
+  - kind: ServiceAccount
+    name: dhruva-deploy-shop
+    namespace: zyvor-dhruva
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dhruva-controller
+  namespace: zyvor-dhruva
+spec:
+  # One at a time.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: dhruva-controller
+  template:
+    metadata:
+      labels:
+        app: dhruva-controller
+    spec:
+      serviceAccountName: dhruva-controller
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: registry.example/zyvor-dhruva:dev
+          args:
+            - controller
+            - --config=/etc/dhruva/apps.json
+            - --image=registry.example/zyvor-dhruva:dev
+            - --key-file=/var/run/dhruva/key/key
+            - --approval-key-file=/var/run/dhruva/approval/key
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: apps
+              mountPath: /etc/dhruva
+              readOnly: true
+            - name: digest-key
+              mountPath: /var/run/dhruva/key
+              readOnly: true
+            - name: approval-key
+              mountPath: /var/run/dhruva/approval
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: apps
+          configMap:
+            name: dhruva-apps
+        - name: digest-key
+          secret:
+            secretName: dhruva-digest-key
+            defaultMode: 0440
+        - name: approval-key
+          secret:
+            secretName: dhruva-approval-key
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi

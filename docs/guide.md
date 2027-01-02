@@ -45,6 +45,125 @@ in a Secret (`--state-namespace`), and keeps the digest key in
   application is refused. If a run was killed, add `--resume`, only once you
   know it is dead. The lock covers runs that share a `--state-namespace`.
 
+## The controller
+
+`dhruva controller` watches each application's branch or tag, plans every new
+commit and **waits for approval**. It applies nothing itself: for an approval it
+creates one Job, which runs `dhruva apply --commit ... --approve ...`, plans
+again, refuses a different plan and takes the application's lock.
+
+> Not tried on a real cluster. The [Dockerfile](../Dockerfile) has not been
+> built and no image is published.
+
+```sh
+docker build -t <registry>/zyvor-dhruva:dev .     # then push it
+# make the keys, edit the manifest: the steps are at its top
+kubectl apply -f docs/controller-install.yaml
+```
+
+```sh
+dhruva controller --config apps.json --image <registry>/zyvor-dhruva:dev \
+  --key-file digest.key --approval-key-file approval.key
+```
+
+`apps.json` is the file `mcp` and `console` take. Each application may also set:
+
+| Key | Default | Means |
+|---|---|---|
+| `autoSync` | `false` | Apply safe new commits **that nobody approved** |
+| `serviceAccount` | `dhruva-deploy-<app>` | The deploy Job's account |
+| `timeout` | 300 | Seconds for each wave to become healthy |
+
+Approve in the [console](console.md#approve-from-the-console). There is no
+command that approves a held commit; `plan` and `apply` from your own machine
+still work, with the same digest key and state namespace.
+
+### Auto-sync
+
+**With `"autoSync": true`, whoever can move the ref deploys to your cluster.
+Nobody reviews the plan.** Protect the branch, and leave it off if that is not
+what you want.
+
+It is decided once, when a commit is first seen. The commit is held for a person
+instead when the plan has:
+
+- any risk: data loss, downtime, added privileges or a deletion;
+- any object that left Git and would be deleted or no longer tracked;
+- a change made outside Git, an object never deployed by this application, one
+  that needs a restart, or one another application owns;
+- a change to [what something can access](#what-counts-as-a-change-of-access),
+  in an existing object or a new one;
+- no objects at all.
+
+It is also held when the history already has a run of that commit, so a rollback
+is not undone, and while an earlier run is unfinished. A held commit stays held.
+A failed auto-sync is not retried. Auto-sync does not correct drift: only a new
+commit starts anything. The history keeps 20 runs: a ref moved back to a commit
+older than that counts as new.
+
+#### What counts as a change of access
+
+Every object except a ConfigMap or Secret is searched, whatever its kind: pod
+templates of Deployments, StatefulSets, DaemonSets, Jobs and CronJobs, Pods,
+virtual machines and custom resources. It is held when, compared with the live
+object and the last applied one, it changes:
+
+- any field whose name contains `secret`, `serviceaccount` or `credential`, such
+  as `serviceAccountName`, `serviceAccount`, `automountServiceAccountToken`,
+  Secret volumes and projected sources (service account tokens included),
+  `env` and `envFrom` references, `imagePullSecrets`, cloud-init and sysprep
+  Secret references, `accessCredentials`, and annotations with such a name;
+- a `csi` or `flexVolume` volume;
+- which container or disk is given a volume that holds any of these, or where;
+- a `ServiceAccount` object, in any way.
+
+Removing one counts too, as leaving out `items` or
+`automountServiceAccountToken: false` gives more. For a new object, naming any
+of these counts.
+
+**Not held, so auto-sync applies it:**
+
+- a new image, command, arguments or environment value: new code runs with all
+  the access the workload already has;
+- the contents of a Secret or ConfigMap kept in Git, under an unchanged name;
+- a new workload or container that names none of the above, which by default
+  still gets the token of the namespace's `default` service account;
+- access granted by a field or annotation whose name says none of it, such as a
+  cloud IAM role annotation on a pod template, a claim or ConfigMap that holds
+  credentials, or a password written inline;
+- who may reach the workload: Services, Ingresses and network policies.
+
+The risk and access rules work from the objects alone, so nothing held is not
+proof that a change is safe. The `data-loss` review is not run.
+
+### Restarts and failures
+
+The controller keeps its state in ConfigMaps and writes that it will start a Job
+before it does. After a restart it follows that Job and never creates it again.
+If the Job is gone (they are removed after 7 days) and the history does not show
+success, the state is **unknown** and the commit waits for a person. A failed
+apply waits for a new approval. An unfinished run blocks the application until
+someone resumes it from the command line.
+
+Controller messages go to its log and may quote the cluster or repository; the
+console is sent none of them.
+
+### Permissions and keys
+
+[controller-install.yaml](controller-install.yaml): in an application's
+namespace the controller only has `get`; in its own it keeps two ConfigMaps for
+each application, reads the history Secret and creates Jobs. The right to create
+Jobs there is in effect the right to deploy, and to use any Secret of that
+namespace, so keep the namespace for dhruva alone. The Job's arguments hold the
+commit, digest and approver's name, which anyone who can read Jobs sees;
+credentials and keys are mounted from Secrets.
+
+The controller and the Jobs must use the same image and digest key, and each
+application's `stateNamespace` needs the history and lock roles. Private
+repositories: `--git-https-secret` or `--git-ssh-secret` for the Jobs, and the
+[same variables](#plan-and-apply) in the controller's own environment. The image
+has no kustomize; add one at the path the configuration names.
+
 ## A model's note on drift, doctor and incident
 
 `drift`, `doctor` and `incident` need no model. Add `--ai` and a model command
@@ -569,6 +688,8 @@ that an upgrade is safe.
 | `vm_health` | Whether a KubeVirt VM is stopped on purpose or broken, and why it needs a restart |
 | `kube` | A real cluster through the `kube` feature, with server-side apply |
 | `job` | The manifest of the Job a deployment runs in |
+| `controller` | Plans new commits, holds them, and starts a Job for an approval |
+| `approval` | Named approvers and sealed approval records |
 | `timeline` | Deployments and Kubernetes events in order of time |
 | `incident` | A Markdown draft of an incident report, for a person to finish and publish |
 | `depmap` | What depends on what, from owner and object references (`dhruva map`) |

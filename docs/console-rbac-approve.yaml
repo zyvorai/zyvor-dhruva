@@ -1,0 +1,49 @@
+# Copyright 2027 Zyvor AI Labs · https://zyvor.dev
+# SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+#
+# What `dhruva console` needs, besides console-rbac.yaml, to let named approvers
+# approve what the controller holds, for application `shop`. NOT TRIED ON A REAL
+# CLUSTER.
+#
+# Its one write is `update` of that application's inbox. It cannot create
+# anything, start a Job or touch a workload.
+#
+# Do NOT apply console-rbac-namespace.yaml in namespace `zyvor-dhruva`: it reads
+# every Secret there, the digest key and any Git credential included.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dhruva-console-approve
+  namespace: zyvor-dhruva
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["dhruva-state.shop"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["dhruva-approval.shop"]
+    verbs: ["get", "update"]
+  # The history and lock of `shop`, which the console shows.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["zyvor-dhruva.shop"]
+    verbs: ["get"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["zyvor-dhruva.shop"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dhruva-console-approve
+  namespace: zyvor-dhruva
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dhruva-console-approve
+subjects:
+  - kind: ServiceAccount
+    name: console
+    namespace: dhruva-console

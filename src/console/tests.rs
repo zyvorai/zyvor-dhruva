@@ -200,3 +200,153 @@ async fn only_configured_applications_and_known_paths() {
     }
     assert!(asset("/").is_some() && asset("/../Cargo.toml").is_none());
 }
+
+mod approvals {
+    use super::*;
+    use crate::approval::{self, Consent, Seal};
+    use crate::console::approve::Desk;
+    use crate::controller::{Phase, State};
+
+    const NOW: u64 = 500;
+
+    fn seal() -> Seal {
+        Seal::new(&[3; 32]).unwrap()
+    }
+
+    fn pending() -> State {
+        State {
+            app: "shop".into(),
+            commit: "a".repeat(40),
+            phase: Phase::Pending,
+            digest: "the-digest".into(),
+            data_at_risk: vec!["v1 PersistentVolumeClaim default/data".into()],
+            holds: vec!["dataLoss".into()],
+            blockers: Vec::new(),
+            view: json!({"apply": []}),
+            attempt: None,
+            used: Vec::new(),
+            note: None,
+        }
+    }
+
+    fn desk(state: &State) -> (Desk<Fake>, Fake) {
+        let cluster = Fake::default();
+        let sealed = state.seal(&seal());
+        cluster.put(&approval::manifest(
+            &approval::state_ref("dhruva", "shop"),
+            Some(&sealed),
+        ));
+        cluster.put(&approval::manifest(
+            &approval::inbox_ref("dhruva", "shop"),
+            None,
+        ));
+        let desk = Desk::new(
+            cluster.clone(),
+            "dhruva".into(),
+            seal(),
+            vec!["shop".into()],
+        );
+        (desk, cluster)
+    }
+
+    fn body(state: &State) -> Value {
+        json!({"commit": state.commit, "digest": state.digest,
+            "acceptDataLoss": state.data_at_risk})
+    }
+
+    async fn post(desk: &Desk<Fake>, who: Option<&str>, body: &Value) -> Reply {
+        let text = body.to_string();
+        desk.api("/api/approvals/shop", who, Some(text.as_bytes()), NOW)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_an_approver_is_sent_the_digest() {
+        let (desk, cluster) = desk(&pending());
+        let before = *cluster.writes.lock().unwrap();
+        for (who, sees) in [(None, false), (Some("alice"), true)] {
+            let reply = desk
+                .api("/api/approvals/shop", who, None, NOW)
+                .await
+                .unwrap();
+            assert_eq!(reply.status, 200);
+            assert_eq!(reply.body.contains("the-digest"), sees, "{}", reply.body);
+        }
+        assert_eq!(*cluster.writes.lock().unwrap(), before);
+        assert!(desk.api("/api/apps", None, None, NOW).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_approval_of_what_was_shown_is_left_for_the_controller() {
+        let state = pending();
+        let (desk, cluster) = desk(&state);
+        let before = *cluster.writes.lock().unwrap();
+        let reply = post(&desk, Some("alice"), &body(&state)).await;
+        assert_eq!(reply.status, 202, "{}", reply.body);
+        // One write, and it is the inbox.
+        assert_eq!(*cluster.writes.lock().unwrap(), before + 1);
+        let inbox = cluster
+            .get(&approval::inbox_ref("dhruva", "shop"))
+            .await
+            .unwrap()
+            .unwrap();
+        let consent = Consent::open(&seal(), approval::content(&inbox).unwrap()).unwrap();
+        assert_eq!((consent.by.as_str(), consent.at), ("alice", NOW));
+        assert_eq!(consent.digest, state.digest);
+    }
+
+    #[tokio::test]
+    async fn what_was_not_shown_is_refused() {
+        let state = pending();
+        let (desk, cluster) = desk(&state);
+        let before = *cluster.writes.lock().unwrap();
+        assert_eq!(post(&desk, None, &body(&state)).await.status, 401);
+        for (field, value, status) in [
+            ("commit", json!("b".repeat(40)), 409),
+            ("digest", json!("another"), 409),
+            ("acceptDataLoss", json!([]), 400),
+            ("acceptDataLoss", json!("all"), 400),
+            ("by", json!("mallory"), 400),
+        ] {
+            let mut wrong = body(&state);
+            wrong[field] = value;
+            let reply = post(&desk, Some("alice"), &wrong).await;
+            assert_eq!(reply.status, status, "{wrong}: {}", reply.body);
+        }
+        assert_eq!(*cluster.writes.lock().unwrap(), before);
+
+        for changed in [
+            State {
+                phase: Phase::Running,
+                ..pending()
+            },
+            State {
+                blockers: vec!["x".into()],
+                ..pending()
+            },
+        ] {
+            let (desk, _) = super::approvals::desk(&changed);
+            assert_eq!(
+                post(&desk, Some("alice"), &body(&changed)).await.status,
+                409
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_state_the_controller_did_not_seal_is_not_shown() {
+        let (desk, cluster) = desk(&pending());
+        let forged = pending().seal(&Seal::new(&[4; 32]).unwrap());
+        cluster.put(&approval::manifest(
+            &approval::state_ref("dhruva", "shop"),
+            Some(&forged),
+        ));
+        let reply = desk
+            .api("/api/approvals/shop", Some("alice"), None, NOW)
+            .await
+            .unwrap();
+        assert_eq!(reply.status, 502);
+        assert!(!reply.body.contains("the-digest"));
+    }
+}

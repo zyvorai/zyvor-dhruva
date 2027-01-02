@@ -73,6 +73,7 @@ fn run(commit: char, status: &str) -> Summary {
         rendered: None,
         started: None,
         finished: None,
+        approved_by: None,
     }
 }
 

@@ -25,8 +25,10 @@ Kubernetes cluster, built to be an alternative to Argo CD.
 users.
 
 **Status: early.** There is a library and a command line tool, tried end to end
-on a throwaway k3s cluster. There is a [read-only web console](docs/console.md),
-but no controller or UI that deploys, and it has never run a production
+on a throwaway k3s cluster. There is now also a
+[controller](docs/guide.md#the-controller) and
+[approving from the web console](docs/console.md#approve-from-the-console), which
+have **not** been tried on a real cluster. It has never run a production
 workload.
 
 ## Quickstart
@@ -57,6 +59,8 @@ digest you approved. Options, private repositories and locking:
 | **Deploy** | | |
 | See what a commit would change | `dhruva plan`, or `summarize` for plain words | [First deployment](docs/tutorials/01-first-deployment.md) |
 | Apply exactly what you approved | `dhruva apply --approve <digest>` | [Plan and apply](docs/guide.md#plan-and-apply) |
+| Plan each new commit and wait for approval | `dhruva controller` (not tried on a real cluster) | [Controller](docs/guide.md#the-controller) |
+| Approve in the browser, by name | `dhruva console --approvers-file` | [Approvals](docs/console.md#approve-from-the-console) |
 | Go back to an earlier commit | `dhruva rollback` | [After an apply](docs/guide.md#after-an-apply) |
 | Delete an application | `dhruva remove` | [After an apply](docs/guide.md#after-an-apply) |
 | Deploy from a private repository | SSH key or HTTPS token variables | [Private repositories](docs/tutorials/06-private-repositories.md) |
@@ -91,8 +95,8 @@ digest you approved. Options, private repositories and locking:
 
 ## Web console
 
-A read-only page for applications, plans, drift and explanations, in light and
-dark.
+A page for applications, plans, drift and explanations, in light and dark. It is
+read-only unless you name [approvers](docs/console.md#approve-from-the-console).
 
 ```sh
 dhruva console --config examples/demo/apps.json
@@ -119,8 +123,9 @@ cat token                                          # read it, to sign in
 | Locked out, or the token leaked | Write a new one to the same file and restart the console |
 
 The browser keeps it for that tab only; **Sign out** forgets it. Everyone with
-the token sees the same things: there are no users or roles. TLS and a
-read-only service account are in the [console guide](docs/console.md).
+this token sees the same things and can approve nothing. Approvers are separate:
+each has a name and a token of their own. TLS, approvers and the service
+account are in the [console guide](docs/console.md).
 
 ## How it works
 
@@ -129,7 +134,7 @@ flowchart LR
   G[(Git commit)] --> P[plan<br/>preview and digest]
   C[(Cluster)] --> P
   P --> H{{You approve<br/>the digest}}
-  H --> A[apply<br/>plans again, must match]
+  H --> A[apply, by hand or in a Job<br/>plans again, must match]
   A --> W[apply by wave<br/>wait for health]
   W --> R[prune<br/>only after success]
 ```
@@ -202,7 +207,7 @@ Removed APIs and CRD changes before a Kubernetes upgrade. [Upgrade](docs/guide.m
 
 **Any cluster**
 
-Your current kubeconfig context; history is kept in a Secret. No controller to install.
+Your current kubeconfig context; history is kept in a Secret. The command line needs no controller.
 
 </td>
 </tr>
@@ -246,10 +251,19 @@ The `kube` feature needs Rust 1.95 or later, and the final program chooses the
 
 ## Maturity
 
-Not built: a controller, or a UI that approves or applies. Never run in production. The restart and
-live-update rules are tested against the KubeVirt documentation, not a real
-cluster, and neither are the `vm-health` rules, the drafted audit policies or
-[docs/rbac.yaml](docs/rbac.yaml).
+Early. Never run in production.
+
+The controller, approving from the web console and applying inside the cluster
+are new and **have not been tried on any cluster**. Their rules are covered by
+unit tests over a fake cluster. The [Dockerfile](Dockerfile) has never been
+built, no image is published, and
+[controller-install.yaml](docs/controller-install.yaml) and
+[console-rbac-approve.yaml](docs/console-rbac-approve.yaml) have never been
+applied. Try them on a cluster you can throw away first.
+
+Also not tried on a real cluster: the restart and live-update rules, which are
+tested against the KubeVirt documentation, the `vm-health` rules, the drafted
+audit policies and [docs/rbac.yaml](docs/rbac.yaml).
 
 ## Documentation
 
