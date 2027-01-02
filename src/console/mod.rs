@@ -1,14 +1,16 @@
 // Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! A web console that reads and never changes: applications, their state and
-//! history, the plan, drift and explanations, as JSON for a page.
+//! A web console: applications, their state and history, the plan, drift and
+//! explanations, as JSON for a page. [`Console`] only reads. Approving is a
+//! separate part, [`approve::Desk`], that is off unless approvers are named.
 //!
-//! Like [`crate::mcp`] it holds the cluster as [`ReadOnly`], does not read the
-//! digest key and shows no digest. It sends names, field paths, actions and
+//! Like [`crate::mcp`], [`Console`] holds the cluster as [`ReadOnly`], does not
+//! read the digest key and shows no digest. It sends names, field paths, actions and
 //! risks, never values of manifests or live objects, and never the free text of
 //! cluster messages or errors.
 
+pub mod approve;
 #[cfg(feature = "cli")]
 pub mod serve;
 #[cfg(test)]

@@ -123,3 +123,5 @@ pre{margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--bg);ove
 @keyframes turnin{from{opacity:0;transform:rotate(-90deg) scale(.5)}}
 @keyframes shake{20%,60%{transform:translateX(-9px)}40%,80%{transform:translateX(9px)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+form.approve { display: grid; gap: 12px; padding: 20px; margin-top: 16px; }
+form.approve code { overflow-wrap: anywhere; }
