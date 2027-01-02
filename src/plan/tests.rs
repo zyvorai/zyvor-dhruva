@@ -555,3 +555,149 @@ fn what_pruning_would_leave_is_not_shown_as_deleted() {
         ["PersistentVolumeClaim/default/db"]
     );
 }
+
+mod access_changes {
+    use serde_json::{json, Value};
+
+    use super::super::access::changed;
+
+    fn pod(spec: Value) -> Value {
+        json!({"apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": {"name": "d"}, "spec": {"template": {"spec": spec}}})
+    }
+
+    fn web(extra: Value) -> Value {
+        let mut container = json!({"name": "web", "image": "a:1"});
+        for (k, v) in extra.as_object().unwrap() {
+            container[k] = v.clone();
+        }
+        json!({"containers": [container]})
+    }
+
+    fn with(mut spec: Value, key: &str, value: Value) -> Value {
+        spec[key] = value;
+        spec
+    }
+
+    /// Every way a pod or virtual machine is given an identity or a Secret.
+    fn accesses() -> Vec<Value> {
+        let volume = |source: Value| {
+            let mut volume = source;
+            volume["name"] = "v".into();
+            with(web(json!({})), "volumes", json!([volume]))
+        };
+        vec![
+            with(web(json!({})), "serviceAccountName", json!("admin")),
+            with(web(json!({})), "serviceAccount", json!("admin")),
+            with(web(json!({})), "automountServiceAccountToken", json!(true)),
+            with(web(json!({})), "imagePullSecrets", json!([{"name": "s"}])),
+            web(json!({"env": [{"name": "A", "valueFrom":
+                {"secretKeyRef": {"name": "s", "key": "k"}}}]})),
+            web(json!({"envFrom": [{"secretRef": {"name": "s"}}]})),
+            volume(json!({"secret": {"secretName": "s"}})),
+            volume(json!({"projected": {"sources": [{"secret": {"name": "s"}}]}})),
+            volume(json!({"projected": {"sources": [{"serviceAccountToken": {"path": "t"}}]}})),
+            volume(json!({"csi": {"driver": "x"}})),
+            volume(json!({"rbd": {"secretRef": {"name": "s"}}})),
+            volume(json!({"cloudInitNoCloud": {"secretRef": {"name": "s"}}})),
+            volume(json!({"cloudInitConfigDrive": {"networkDataSecretRef": {"name": "s"}}})),
+            volume(json!({"serviceAccount": {"serviceAccountName": "admin"}})),
+            volume(json!({"sysprep": {"secret": {"name": "s"}}})),
+            with(
+                web(json!({})),
+                "accessCredentials",
+                json!([{"sshPublicKey":
+                {"source": {"secret": {"secretName": "s"}}}}]),
+            ),
+        ]
+    }
+
+    #[test]
+    fn each_is_seen_when_added_and_when_new_and_not_otherwise() {
+        let plain = pod(web(json!({})));
+        for spec in accesses() {
+            let new = pod(spec);
+            assert!(
+                !changed(&new, Some(&plain), Some(&plain)).is_empty(),
+                "{new}"
+            );
+            assert!(!changed(&new, None, None).is_empty(), "{new}");
+            assert!(changed(&new, Some(&new), Some(&new)).is_empty(), "{new}");
+            // Another image is not a change of access.
+            let mut image = new.clone();
+            image["spec"]["template"]["spec"]["containers"][0]["image"] = "a:2".into();
+            assert!(changed(&image, Some(&new), Some(&new)).is_empty(), "{new}");
+        }
+        assert!(changed(&plain, None, None).is_empty());
+    }
+
+    #[test]
+    fn templates_of_every_kind_are_searched() {
+        let spec = with(web(json!({})), "serviceAccountName", json!("admin"));
+        for object in [
+            json!({"apiVersion": "v1", "kind": "Pod", "spec": spec}),
+            json!({"apiVersion": "batch/v1", "kind": "CronJob", "spec":
+                {"jobTemplate": {"spec": {"template": {"spec": spec}}}}}),
+            json!({"apiVersion": "kubevirt.io/v1", "kind": "VirtualMachine", "spec":
+                {"template": {"spec": spec}}}),
+            json!({"apiVersion": "example.com/v1", "kind": "Anything", "spec":
+                {"credentialsRef": "c"}}),
+        ] {
+            assert!(!changed(&object, None, None).is_empty(), "{object}");
+        }
+    }
+
+    #[test]
+    fn a_different_secret_or_a_wider_use_of_one_is_a_change() {
+        let env = |name: &str| pod(web(json!({"envFrom": [{"secretRef": {"name": name}}]})));
+        assert!(!changed(&env("b"), Some(&env("a")), Some(&env("a"))).is_empty());
+
+        let secret = |items: Value, mounts: Value| {
+            let mut spec = web(json!({ "volumeMounts": mounts }));
+            spec["volumes"] = json!([{"name": "v",
+                "secret": {"secretName": "s", "items": items}}]);
+            pod(spec)
+        };
+        let narrow = secret(json!([{"key": "a", "path": "a"}]), json!([]));
+        // Leaving out `items` hands over every key.
+        let all = secret(Value::Null, json!([]));
+        assert!(!changed(&all, Some(&narrow), Some(&narrow)).is_empty());
+        // A container starts to mount a volume that was there already.
+        let mounted = secret(Value::Null, json!([{"name": "v", "mountPath": "/s"}]));
+        assert!(!changed(&mounted, Some(&all), Some(&all)).is_empty());
+    }
+
+    #[test]
+    fn a_token_mounted_again_is_seen_and_server_defaults_are_not() {
+        let off = pod(with(
+            web(json!({})),
+            "automountServiceAccountToken",
+            json!(false),
+        ));
+        let plain = pod(web(json!({})));
+        assert!(!changed(&plain, Some(&off), Some(&off)).is_empty());
+
+        let mut wanted = with(web(json!({})), "serviceAccountName", json!("a"));
+        wanted["volumes"] = json!([{"name": "v", "secret": {"secretName": "s"}}]);
+        let mut live = wanted.clone();
+        live["serviceAccount"] = "a".into();
+        live["volumes"][0]["secret"]["defaultMode"] = 420.into();
+        let (wanted, live) = (pod(wanted), pod(live));
+        assert!(changed(&wanted, Some(&live), Some(&wanted)).is_empty());
+    }
+
+    #[test]
+    fn paths_are_said_and_values_are_not() {
+        let new = json!({"apiVersion": "example.com/v1", "kind": "Anything",
+            "spec": {"secrets": [{"key": "hunter2", "value": "correcthorse"}]}});
+        let paths = changed(&new, None, None).join(" ");
+        assert!(paths.contains("spec.secrets"), "{paths}");
+        assert!(!paths.contains("hunter2") && !paths.contains("correcthorse"));
+        let account = json!({"apiVersion": "v1", "kind": "ServiceAccount",
+            "metadata": {"name": "a"}});
+        assert!(!changed(&account, None, None).is_empty());
+        let data = json!({"apiVersion": "v1", "kind": "ConfigMap",
+            "data": {"secret-path": "x"}});
+        assert!(changed(&data, None, None).is_empty());
+    }
+}

@@ -7,6 +7,7 @@
 //! The recorded set and the manifests hold Secrets in the clear. Only
 //! [`Plan::preview`] is safe to show.
 
+mod access;
 mod digest;
 mod order;
 mod parse;
@@ -136,6 +137,9 @@ pub struct Apply {
     owners: Vec<String>,
     /// What the change does to a running virtual machine.
     pub vm_impact: Option<VmImpact>,
+    /// Field paths at which the change alters the identity, Secrets or
+    /// credentials the object is given. Never values.
+    pub access: Vec<String>,
     /// UID and generation of the live object. An approval covers them, so an
     /// object replaced or edited since the preview needs a new one.
     pub live_version: (Option<String>, Option<u64>),
@@ -276,6 +280,10 @@ impl Plan {
                 owner: now.as_ref().and_then(|o| owners_of(o).into_iter().next()),
                 owners: now.as_ref().map(owners_of).unwrap_or_default(),
                 vm_impact: risk::vm_impact(&target, &change, now.as_ref()),
+                access: match change {
+                    Change::Unchanged => Vec::new(),
+                    _ => access::changed(object, now.as_ref(), before.as_ref()),
+                },
                 order: Order::of(object).map_err(|()| PlanError::BadWave(target.clone()))?,
                 unmanaged: before.is_none() && now.is_some(),
                 object: object.clone(),

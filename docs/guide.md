@@ -91,16 +91,50 @@ instead when the plan has:
 - any object that left Git and would be deleted or no longer tracked;
 - a change made outside Git, an object never deployed by this application, one
   that needs a restart, or one another application owns;
+- a change to [what something can access](#what-counts-as-a-change-of-access),
+  in an existing object or a new one;
 - no objects at all.
 
 It is also held when the history already has a run of that commit, so a rollback
 is not undone, and while an earlier run is unfinished. A held commit stays held.
 A failed auto-sync is not retried. Auto-sync does not correct drift: only a new
-commit starts anything.
+commit starts anything. The history keeps 20 runs: a ref moved back to a commit
+older than that counts as new.
 
-The risk rules work from the objects alone, so "no risk" is not proof that a
-change is safe. The history keeps 20 runs: a ref moved back to a commit older
-than that counts as new.
+#### What counts as a change of access
+
+Every object except a ConfigMap or Secret is searched, whatever its kind: pod
+templates of Deployments, StatefulSets, DaemonSets, Jobs and CronJobs, Pods,
+virtual machines and custom resources. It is held when, compared with the live
+object and the last applied one, it changes:
+
+- any field whose name contains `secret`, `serviceaccount` or `credential`, such
+  as `serviceAccountName`, `serviceAccount`, `automountServiceAccountToken`,
+  Secret volumes and projected sources (service account tokens included),
+  `env` and `envFrom` references, `imagePullSecrets`, cloud-init and sysprep
+  Secret references, `accessCredentials`, and annotations with such a name;
+- a `csi` or `flexVolume` volume;
+- which container or disk is given a volume that holds any of these, or where;
+- a `ServiceAccount` object, in any way.
+
+Removing one counts too, as leaving out `items` or
+`automountServiceAccountToken: false` gives more. For a new object, naming any
+of these counts.
+
+**Not held, so auto-sync applies it:**
+
+- a new image, command, arguments or environment value: new code runs with all
+  the access the workload already has;
+- the contents of a Secret or ConfigMap kept in Git, under an unchanged name;
+- a new workload or container that names none of the above, which by default
+  still gets the token of the namespace's `default` service account;
+- access granted by a field or annotation whose name says none of it, such as a
+  cloud IAM role annotation on a pod template, a claim or ConfigMap that holds
+  credentials, or a password written inline;
+- who may reach the workload: Services, Ingresses and network policies.
+
+The risk and access rules work from the objects alone, so nothing held is not
+proof that a change is safe. The `data-loss` review is not run.
 
 ### Restarts and failures
 

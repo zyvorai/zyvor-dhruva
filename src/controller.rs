@@ -179,7 +179,8 @@ impl State {
 /// only when there is none.
 ///
 /// It is wider than what the command line asks to be confirmed: any risk, any
-/// deletion and any change made outside Git holds the commit.
+/// deletion, any change made outside Git and any change to the service account,
+/// Secrets or credentials something is given holds the commit.
 pub fn holds(plan: &Plan) -> Vec<String> {
     let mut out = Vec::new();
     if plan.removes_everything() {
@@ -201,6 +202,16 @@ pub fn holds(plan: &Plan) -> Vec<String> {
         });
     }
     for apply in plan.applies() {
+        if let Some(first) = apply.access.first() {
+            let more = match apply.access.len() - 1 {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            out.push(format!(
+                "{}: changes what it can access: {first}{more}",
+                apply.target
+            ));
+        }
         for (held, why) in [
             (apply.drifted, "was changed outside Git"),
             (apply.unmanaged, "exists and was never deployed"),

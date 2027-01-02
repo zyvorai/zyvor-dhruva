@@ -61,8 +61,9 @@ The rules are in `controller::decide` and `controller::settle`, which do no I/O.
 - An approval names the commit and digest. The controller plans again before it
   accepts one, and the Job plans once more under the application's lock.
 - Auto-sync decides once, when a commit is first seen. It applies only a plan
-  with no risk, deletion, change made outside Git or ownership question, of a
-  commit the history has never run. That is wider than what the command line
+  with no risk, deletion, change made outside Git, ownership question or
+  [change of access](guide.md#what-counts-as-a-change-of-access), of a commit
+  the history has never run. That is wider than what the command line
   asks to be confirmed, and only as good as the risk rules.
 - A run marked as unfinished blocks the application; `--resume` is never passed.
 

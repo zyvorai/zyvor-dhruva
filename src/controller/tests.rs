@@ -66,6 +66,13 @@ impl Cluster for Fake {
         stored["metadata"]["uid"] = all
             .get(&name)
             .map_or_else(|| json!(name), |o| o["metadata"]["uid"].clone());
+        if stored["kind"] == "Deployment" {
+            // Healthy at once, so that a deploy in a test ends.
+            stored["metadata"]["generation"] = json!(1);
+            stored["status"] = json!({"observedGeneration": 1, "replicas": 1,
+                "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1,
+                "conditions": [{"type": "Available", "status": "True"}]});
+        }
         if !dry_run {
             all.insert(name, stored.clone());
         }
@@ -708,4 +715,44 @@ fn the_install_manifests_grant_what_is_described() {
             r#"create ["jobs"]null"#,
         ]
     );
+}
+
+#[tokio::test]
+async fn auto_sync_holds_a_change_of_what_a_workload_can_access() {
+    let deployment = |extra: &str, image: &str| {
+        format!(
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: d\nspec:\n  \
+             template:\n    spec:\n{extra}      containers:\n      - name: c\n        \
+             image: {image}\n"
+        )
+    };
+    // Only the image: nothing to hold.
+    let world = World::new(true);
+    world.repo.push('a', &deployment("", "a:1"));
+    world.deploy().await;
+    world.repo.push('b', &deployment("", "a:2"));
+    assert_eq!(world.step().await.phase, Phase::Running);
+
+    let world = World::new(true);
+    world.repo.push('a', &deployment("", "a:1"));
+    world.deploy().await;
+    world
+        .repo
+        .push('b', &deployment("      serviceAccountName: admin\n", "a:1"));
+    let state = world.step().await;
+    assert_eq!(state.phase, Phase::Pending);
+    assert!(state.holds[0].contains("serviceAccountName"), "{state:?}");
+    assert!(world.cluster.jobs().is_empty());
+
+    // A new object that is given a Secret.
+    let cron = "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: j\nspec:\n  \
+                schedule: '* * * * *'\n  jobTemplate:\n    spec:\n      template:\n        \
+                spec:\n          containers:\n          - name: c\n            envFrom:\n            \
+                - secretRef:\n                name: credentials\n";
+    let world = World::new(true);
+    world.repo.push('a', cron);
+    let state = world.step().await;
+    assert_eq!(state.phase, Phase::Pending);
+    assert!(state.holds[0].contains("secretRef"), "{state:?}");
+    assert!(world.cluster.jobs().is_empty());
 }
